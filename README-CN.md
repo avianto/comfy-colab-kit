@@ -158,7 +158,7 @@ docker run --rm -it -v $(pwd)/data:/data -e HOME=/data/home ghcr.io/firetable/co
 
 # 2. 一键启动本地网关
 docker compose -f deploy/docker-compose.local.yml up -d
-# （或 Python 原生启动：pip install -e ".[dev]" && python3 -m gate）
+# （或 Python 原生启动：pip install -e ".[dev]" && scripts/run-local.sh）
 
 # 3. 浏览器打开 http://localhost:8080 即可直接使用！
 ```

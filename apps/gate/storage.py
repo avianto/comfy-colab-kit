@@ -373,6 +373,22 @@ class LocalArchiveStore:
         path.unlink()
         return True
 
+    async def delete_job_dir(self, job_prefix: str) -> bool:
+        target = self._resolve_key(job_prefix)
+        if not target.is_dir():
+            return False
+        removed = False
+        manifest = target / "job.json"
+        if manifest.is_file():
+            manifest.unlink(missing_ok=True)
+            removed = True
+        try:
+            target.rmdir()
+            removed = True
+        except OSError:
+            pass
+        return removed
+
     async def backup_db(self, db_snapshot_path: Path, meta: dict) -> bool:
         try:
             src = Path(db_snapshot_path)

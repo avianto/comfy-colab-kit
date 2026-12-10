@@ -1306,6 +1306,7 @@ def build_app(settings: Settings, colab: ColabRunner | None = None,
                 await app[DISPATCHER]
             except asyncio.CancelledError:
                 pass
+        await job_manager.wait_cleanup()
         if job_manager.db_dirty:
             try:
                 await job_manager.backup_now()

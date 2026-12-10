@@ -364,6 +364,25 @@ class GoogleDriveStore:
         item = await self._find_item(parent_id, parts[-1], folder_only=False)
         return str(item["id"]) if item else ""
 
+    async def _resolve_folder_id(self, parts: list[str]) -> tuple[str, str]:
+        """Walk Drive folders for parts without creating missing folders."""
+        if not parts:
+            return "", ""
+        parent_id = await self._ensure_root_folder()
+        for idx, folder in enumerate(parts):
+            key = (parent_id, folder)
+            fid = self._folder_cache.get(key)
+            if not fid:
+                found = await self._find_item(parent_id, folder, folder_only=True)
+                if not found:
+                    return "", ""
+                fid = str(found["id"])
+                self._folder_cache[key] = fid
+            if idx == len(parts) - 1:
+                return parent_id, fid
+            parent_id = fid
+        return "", ""
+
     @staticmethod
     def _build_multipart_body(
         metadata: dict[str, Any], data: bytes, mime: str
@@ -762,6 +781,59 @@ class GoogleDriveStore:
             except ValueError:
                 pass
         return deleted_remote
+
+    async def delete_job_dir(self, job_prefix: str) -> bool:
+        """Delete job.json and the job folder from Drive if now empty."""
+        parts = [p for p in job_prefix.strip("/").split("/") if p]
+        removed = False
+        if len(parts) >= 2 and parts[0] == "archive":
+            parent_id, folder_id = await self._resolve_folder_id(parts)
+            if folder_id:
+                cfg = self._load_oauth()
+                manifest = await self._find_item(folder_id, "job.json", folder_only=False)
+                if manifest:
+                    status, _hdrs, _body = await self._request(
+                        "DELETE",
+                        f"{cfg['api_base']}/files/{urllib.parse.quote(str(manifest['id']), safe='')}",
+                        allow_404=True,
+                    )
+                    if status != 404:
+                        removed = True
+                _status, _hdrs, body = await self._request(
+                    "GET",
+                    f"{cfg['api_base']}/files",
+                    params={
+                        "q": f"'{_escape_q(folder_id)}' in parents and trashed = false",
+                        "fields": "files(id)",
+                        "pageSize": "1",
+                    },
+                )
+                remaining = json.loads(body.decode("utf-8")).get("files") or []
+                if not remaining:
+                    status, _hdrs, _body = await self._request(
+                        "DELETE",
+                        f"{cfg['api_base']}/files/{urllib.parse.quote(folder_id, safe='')}",
+                        allow_404=True,
+                    )
+                    self._folder_cache.pop((parent_id, parts[-1]), None)
+                    if status != 404:
+                        removed = True
+        if job_prefix:
+            cached_dir = (self.cache_dir / job_prefix.lstrip("/")).resolve()
+            try:
+                cached_dir.relative_to(self.cache_dir.resolve())
+                if cached_dir.is_dir():
+                    manifest_file = cached_dir / "job.json"
+                    if manifest_file.is_file():
+                        manifest_file.unlink(missing_ok=True)
+                        removed = True
+                    try:
+                        cached_dir.rmdir()
+                    except OSError:
+                        pass
+            except ValueError:
+                pass
+        return removed
 
     async def backup_db(self, db_snapshot_path: Path, meta: dict) -> bool:
         try:

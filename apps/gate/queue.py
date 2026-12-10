@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import posixpath
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -21,7 +22,7 @@ from .db import GateDB
 from .proxy import Proxy, service_headers
 from .session import Session
 from .state import Event, State
-from .storage import ArchiveStore, save_thumbnail
+from .storage import ArchiveStore, _safe_segment, save_thumbnail
 
 log = logging.getLogger("gate.queue")
 
@@ -238,6 +239,7 @@ class JobManager:
         self._terminal_waiters: dict[str, list[asyncio.Event]] = {}
         self._backup_lock = asyncio.Lock()
         self._sync_lock = asyncio.Lock()
+        self._cleanup_tasks: set[asyncio.Task[Any]] = set()
         self._backup_task: asyncio.Task | None = None
         self._db_dirty: bool = False
         self._stopped: bool = False
@@ -742,24 +744,94 @@ class JobManager:
         )
         return new_job, ""
 
+    async def wait_cleanup(self, timeout: float = 10.0) -> None:
+        """Wait for any in-flight background delete cleanup tasks to finish."""
+        pending = [t for t in self._cleanup_tasks if not t.done()]
+        if not pending:
+            return
+        _done, still_pending = await asyncio.wait(pending, timeout=timeout)
+        for t in still_pending:
+            t.cancel()
+        if still_pending:
+            await asyncio.gather(*still_pending, return_exceptions=True)
+
+    async def _cleanup_deleted_job(
+        self,
+        unshared_assets: list[dict[str, Any]],
+        job_prefixes: list[str],
+        prompt_ids: list[str],
+    ) -> None:
+        if unshared_assets:
+            results = await asyncio.gather(
+                *(self.store.delete_blob(a["storage_key"], a.get("remote_id", "")) for a in unshared_assets),
+                return_exceptions=True,
+            )
+            for asset, res in zip(unshared_assets, results):
+                if isinstance(res, Exception):
+                    log.warning("failed to delete blob %s: %s", asset.get("storage_key"), res)
+        delete_job_dir = getattr(self.store, "delete_job_dir", None)
+        if callable(delete_job_dir):
+            for prefix in job_prefixes:
+                try:
+                    await delete_job_dir(prefix)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("failed to delete job dir %s: %s", prefix, exc)
+        if prompt_ids and self.session.machine.state == State.READY and self.proxy.backend:
+            try:
+                client = await self.proxy.client()
+                async with client.post(
+                    f"{self.proxy.backend}/history",
+                    headers=self._backend_headers(),
+                    json={"delete": prompt_ids},
+                    timeout=aiohttp.ClientTimeout(total=8),
+                ) as resp:
+                    await resp.release()
+            except Exception as exc:  # noqa: BLE001
+                log.debug("backend /history delete skipped: %s", exc)
+
     async def delete_job(self, job_id: str, delete_files: bool = False) -> bool:
         res = self.db.delete_job(job_id, delete_unshared_outputs=delete_files)
         if not res:
             return False
+        unshared = list(res.get("unshared_assets") or [])
+        prompt_ids = list(res.get("prompt_ids") or [])
+        job_prefixes: list[str] = []
         if delete_files:
-            for asset in res.get("unshared_assets") or []:
-                try:
-                    await self.store.delete_blob(asset["storage_key"], asset.get("remote_id", ""))
-                except Exception as e:  # noqa: BLE001
-                    log.warning("failed to delete blob %s: %s", asset.get("storage_key"), e)
+            seen_prefixes: set[str] = set()
+            for asset in unshared:
                 thumb_rel = asset.get("thumb_relpath") or ""
                 if thumb_rel:
                     try:
                         (self.thumbs_dir / thumb_rel).unlink(missing_ok=True)
                     except Exception:
                         pass
+                skey = str(asset.get("storage_key") or "")
+                if skey.startswith("archive/"):
+                    parent = posixpath.dirname(skey)
+                    if parent and parent not in seen_prefixes:
+                        seen_prefixes.add(parent)
+                        job_prefixes.append(parent)
+            prof_seg = _safe_segment(str(res.get("profile_id") or ""), "default")
+            job_seg = _safe_segment(job_id, "job")
+            for ts in (res.get("finished_at"), res.get("created_at")):
+                if ts is not None:
+                    ym = datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m")
+                    prefix = f"archive/{prof_seg}/{ym}/{job_seg}"
+                    if prefix not in seen_prefixes:
+                        seen_prefixes.add(prefix)
+                        job_prefixes.append(prefix)
         self.mark_db_dirty()
         self.session.bus.publish("job", {"event": "deleted", "id": job_id, "queue": self.active_queue_summary()})
+        if (delete_files and (unshared or job_prefixes)) or prompt_ids:
+            task = asyncio.create_task(
+                self._cleanup_deleted_job(
+                    unshared if delete_files else [],
+                    job_prefixes if delete_files else [],
+                    prompt_ids,
+                )
+            )
+            self._cleanup_tasks.add(task)
+            task.add_done_callback(self._cleanup_tasks.discard)
         return True
 
     # ── Serial 1-in-flight Dispatcher Loop ────────────────────────────────────
@@ -1227,6 +1299,8 @@ class JobManager:
                 if not pid or not isinstance(item, dict):
                     continue
                 if self.db.get_job(pid, include_prompt=False) is not None:
+                    continue
+                if self.db.is_prompt_deleted(pid):
                     continue
                 status = item.get("status")
                 if not isinstance(status, dict) or status.get("completed") is not True:

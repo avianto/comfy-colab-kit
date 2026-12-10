@@ -2016,8 +2016,17 @@ function connect(){
   if(typeof scheduleArchiveRefresh==="function")scheduleArchiveRefresh();
  });
  es.addEventListener("progress",e=>{if(S){S.progress=JSON.parse(e.data);render()}});
- es.addEventListener("job",()=>{
+ es.addEventListener("job",e=>{
   api("/_gate/status?cid="+encodeURIComponent(cid)).then(fresh=>{S=Object.assign({},S||{},fresh);render()}).catch(()=>{});
+  let ev=null;
+  try{ev=JSON.parse(e.data);}catch(_){}
+  if(ev&&ev.event==="deleted"&&ev.id&&archiveModal&&archiveModal.open){
+   archiveState.jobs=archiveState.jobs.filter(j=>j.id!==ev.id);
+   removeArchiveCardDom(ev.id);
+   loadArchiveProfiles();
+   loadArchiveStorage();
+   return;
+  }
   if(typeof scheduleArchiveRefresh==="function")scheduleArchiveRefresh();
  });
  es.addEventListener("log",e=>log(JSON.parse(e.data)));
@@ -2209,6 +2218,7 @@ function renderArchiveGrid(){
  for(const job of archiveState.jobs){
   const cardEl=document.createElement("article");
   cardEl.className="arch-card";
+  cardEl.dataset.jobId=job.id;
   const outs=getJobOutputs(job);
   const out0=outs[0]||null;
   const mediaBtn=document.createElement("button");
@@ -2384,15 +2394,34 @@ async function jobAction(jobId,action,body){
  }
 }
 
+function removeArchiveCardDom(jobId){
+ const grid=$("arch-grid");
+ if(!grid)return;
+ for(const card of grid.querySelectorAll(".arch-card")){
+  if(card.dataset&&card.dataset.jobId===jobId){
+   for(const m of card.querySelectorAll("video,audio")){try{m.pause();m.removeAttribute("src");m.load();}catch(_){}}
+   card.remove();
+  }
+ }
+ if(!archiveState.jobs.length){
+  renderArchiveGrid();
+ }
+}
+
 async function deleteJobItem(jobId){
  if(!confirm(t("archive_delete_confirm")))return;
+ if(lightboxModal&&lightboxModal.open&&archiveState.lbJob&&archiveState.lbJob.id===jobId){
+  lightboxModal.close();
+ }
+ const prevJobs=archiveState.jobs.slice();
+ archiveState.jobs=archiveState.jobs.filter(j=>j.id!==jobId);
+ removeArchiveCardDom(jobId);
  try{
   await api(`/_gate/jobs/${encodeURIComponent(jobId)}?delete_files=1`,{method:"DELETE"});
-  if(lightboxModal&&lightboxModal.open&&archiveState.lbJob&&archiveState.lbJob.id===jobId){
-   lightboxModal.close();
-  }
-  await Promise.all([loadArchiveProfiles(),loadArchiveJobs(),loadArchiveStorage()]);
+  await Promise.all([loadArchiveProfiles(),loadArchiveStorage()]);
  }catch(e){
+  archiveState.jobs=prevJobs;
+  renderArchiveGrid();
   showToast(e.message);
  }
 }

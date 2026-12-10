@@ -78,6 +78,7 @@ workflows:
 - **`high_mem`**: Boolean (default `false`); passes `--high-mem` to `colab new` for `A100` (80 GB VRAM, `2,039 GB/s`, `~7.2 CU/h`), `T4`, or `CPU` and enables `high_mem`-aware CU accounting.
 - **`model_aliases_by_gpu`**: Maps GPU tier → `{upstream_filename: model_id}` (merged over `model_aliases` inside `build_plan(..., actual_accelerator=...)` once allocation succeeds), so a 24 GB `L4` fallback downloads only its compatible smaller checkpoint (`core: true`) instead of an 80 GB/96 GB tier model.
 - **Workflow `overrides_by_gpu`**: Optional per-workflow map of GPU tier → `[{node, widget_index, value}]`, merged over `overrides` inside `build_plan(..., actual_accelerator=...)` (matching keys `(node, widget_index)` overwrite base overrides). Ideal for scaling default `megapixels` or step counts automatically based on the GPU actually allocated.
+- **Workflow `bypass_nodes`**: Optional per-workflow list of node IDs set to LiteGraph BYPASS (`mode: 4`) at install time inside `prepare_workflow()`, useful for bypassing optional custom-audio loaders or platform-specific nodes (such as `RTXVideoSuperResolution` on Colab).
 
 ---
 

@@ -1017,6 +1017,13 @@ def prepare_workflow(wf, data, default_view):
         if not n or len(n.get("widgets_values") or []) <= o["widget_index"]:
             raise RuntimeError(f"{wf['id']}: override target {o} not found (upstream workflow changed?)")
         n["widgets_values"][o["widget_index"]] = o["value"]
+        if n.get("type") == "mxSlider" and o["widget_index"] in (0, 1) and isinstance(n.get("properties"), dict) and "value" in n["properties"]:
+            n["properties"]["value"] = o["value"]
+    for nid in wf.get("bypass_nodes") or []:
+        n = nodes.get(nid)
+        if not n:
+            raise RuntimeError(f"{wf['id']}: bypass_nodes target {nid!r} not found (upstream workflow changed?)")
+        n["mode"] = 4
     remap_models(g, PLAN.get("model_aliases") or {})
     _bypass_uninstalled_loras(g, wf)
     wf = _attach_controlnet_ref_image(g, wf)

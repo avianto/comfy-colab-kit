@@ -372,3 +372,39 @@ def test_prepare_extender_latent_workflow(monkeypatch):
     assert by_id[3]["widgets_values"][0] == "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors"
     assert by_id[13]["mode"] == 4
     assert all("widgets" not in n for n in g["nodes"])
+
+
+def test_prepare_workflow_syncs_mxslider_property_value():
+    graph = {
+        "nodes": [
+            {
+                "id": 791,
+                "type": "mxSlider",
+                "properties": {"value": 1024, "min": 480, "max": 2400},
+                "widgets_values": [1024, 1024, 0],
+            }
+        ],
+        "extra": {},
+    }
+    wf = {
+        "id": "w",
+        "format": "json",
+        "overrides": [
+            {"node": 791, "widget_index": 0, "value": 576},
+            {"node": 791, "widget_index": 1, "value": 576},
+        ],
+        "app_inputs": [],
+        "app_outputs": [],
+    }
+    g = setup.prepare_workflow(wf, json.dumps(graph).encode(), "app")
+    node = g["nodes"][0]
+    assert node["widgets_values"] == [576, 576, 0]
+    assert node["properties"]["value"] == 576
+
+
+def test_prepare_workflow_bypasses_declared_nodes():
+    wf = {**WF, "overrides": [], "bypass_nodes": [12]}
+    g = setup.prepare_workflow(wf, json.dumps(GRAPH).encode(), "app")
+    assert g["nodes"][0]["mode"] == 4
+    with pytest.raises(RuntimeError, match="bypass_nodes target"):
+        setup.prepare_workflow({**wf, "bypass_nodes": [999]}, json.dumps(GRAPH).encode(), "app")

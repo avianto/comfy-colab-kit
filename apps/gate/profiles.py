@@ -68,6 +68,7 @@ class Workflow:
     source: str = ""
     loras: tuple[str, ...] = ()  # extra LoRA URLs (hf://…) downloaded into models/loras/
     prefetch: bool = False  # download this workflow's models in the background on every wake (else on demand)
+    bypass_nodes: tuple[Any, ...] = ()
     overrides_by_gpu: dict[str, tuple[dict, ...]] = field(default_factory=dict)
 
     def effective_overrides(self, accelerator: str | None = None) -> list[dict]:
@@ -295,6 +296,13 @@ def parse_profile(data: dict, path: Path) -> Profile:
         inputs = tuple(tuple(x) for x in app.get("inputs") or [])
         outputs = tuple(app.get("outputs") or [])
         overrides = _parse_overrides(w.get("overrides"), f"{ctx}.overrides")
+        raw_bypass = w.get("bypass_nodes")
+        if raw_bypass is None:
+            bypass_nodes: tuple[Any, ...] = ()
+        else:
+            if not isinstance(raw_bypass, list) or any(isinstance(nid, bool) or not isinstance(nid, (int, str)) for nid in raw_bypass):
+                raise ProfileError(f"{ctx}.bypass_nodes must be a list of integer or string node IDs")
+            bypass_nodes = tuple(raw_bypass)
         raw_gpu_overrides = w.get("overrides_by_gpu") or {}
         if not isinstance(raw_gpu_overrides, dict):
             raise ProfileError(f"{ctx}.overrides_by_gpu must map GPU tier to override list")
@@ -308,7 +316,7 @@ def parse_profile(data: dict, path: Path) -> Profile:
         workflows[wid] = Workflow(wid, str(w.get("title", wid)), url, str(lic), fmt, wm, wn, inputs, outputs,
                                   overrides, bool(w.get("optional", False)),
                                   file, str(w.get("source", "")), loras, bool(w.get("prefetch", False)),
-                                  overrides_by_gpu=gpu_overrides)
+                                  bypass_nodes=bypass_nodes, overrides_by_gpu=gpu_overrides)
     # a scaffold profile may have no workflows yet; then app_default is optional
     app_default = data.get("app_default") or (None if not workflows else _req(data, "app_default", pid))
     if workflows and app_default not in workflows:

@@ -28,6 +28,33 @@ log = logging.getLogger("gate.gdrive")
 
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 DEFAULT_API_BASE = "https://www.googleapis.com/drive/v3"
+
+
+class _GDriveByteStream:
+    """Async byte iterator that always releases the underlying response on aclose()."""
+
+    def __init__(self, response: aiohttp.ClientResponse) -> None:
+        self._response = response
+        self._iter = response.content.iter_chunked(65536)
+        self._closed = False
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        try:
+            while True:
+                chunk = await self._iter.__anext__()
+                if chunk:
+                    return chunk
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._response.release()
 DEFAULT_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 RESUMABLE_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB (16 * 256 KiB, Drive API compliant)
@@ -709,15 +736,7 @@ class GoogleDriveStore:
             if "Content-Range" in resp.headers:
                 out_headers["Content-Range"] = resp.headers["Content-Range"]
 
-            async def _stream_body(response: aiohttp.ClientResponse = resp) -> AsyncIterator[bytes]:
-                try:
-                    async for chunk in response.content.iter_chunked(65536):
-                        if chunk:
-                            yield chunk
-                finally:
-                    await response.release()
-
-            return resp.status, out_headers, _stream_body()
+            return resp.status, out_headers, _GDriveByteStream(resp)
 
         raise GDriveError("Drive media stream exhausted retries")
 

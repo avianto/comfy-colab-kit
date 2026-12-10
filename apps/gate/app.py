@@ -794,7 +794,10 @@ async def events(request: web.Request) -> web.StreamResponse:
         since = 0
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
                                        "X-Accel-Buffering": "no"})
-    await resp.prepare(request)
+    try:
+        await resp.prepare(request)
+    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+        return resp
 
     async def send(kind: str, data) -> None:
         await resp.write(f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode())
@@ -1074,10 +1077,27 @@ async def archive_asset_route(request: web.Request) -> web.StreamResponse:
     if download:
         headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
     resp = web.StreamResponse(status=status_code, headers=headers)
-    await resp.prepare(request)
-    async for chunk in byte_iter:
-        await resp.write(chunk)
-    await resp.write_eof()
+    aclose = getattr(byte_iter, "aclose", None)
+    try:
+        try:
+            await resp.prepare(request)
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+            return resp
+        async for chunk in byte_iter:
+            try:
+                await resp.write(chunk)
+            except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+                return resp
+        try:
+            await resp.write_eof()
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+            pass
+    finally:
+        if callable(aclose):
+            try:
+                await aclose()
+            except Exception:  # noqa: BLE001
+                pass
     return resp
 
 

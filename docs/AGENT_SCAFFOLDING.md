@@ -39,7 +39,7 @@ When an AI agent executes the prompt above, it must follow this 6-step pipeline:
    - Download the upstream workflow JSON and inspect its loader nodes (`UNETLoader`, `CheckpointLoaderSimple`, `CLIPLoader`, `VAELoader`, `LoraLoader`, etc.) and any non-core node `type` names.
    - Identify required custom node repositories and pin them under `custom_nodes:` with `id`, `url`, and `license`.
 2. **Declare Models & Core Tiering**:
-   - Map every weight file to a valid ComfyUI subdirectory (`checkpoints/`, `diffusion_models/`, `text_encoders/`, `clip/`, `vae/`, `loras/`, `controlnet/`, `upscale_models/`, `clip_vision/`, `unet/`, `embeddings/`, `model_patches/`).
+   - Map every weight file to a valid ComfyUI subdirectory (`checkpoints/`, `diffusion_models/`, `text_encoders/`, `clip/`, `vae/`, `loras/`, `controlnet/`, `upscale_models/`, `latent_upscale_models/`, `clip_vision/`, `unet/`, `embeddings/`, `model_patches/`, `gguf/`, `frame_interpolation/`).
    - Mark the default workflow's models with `core: true` so they stream at T0 before ComfyUI finishes booting. Leave secondary workflows as on-demand (`optional: true` or fetched via `POST /_gate/fetch`) so cold starts stay around **~90 s (~1.5 min)**.
 3. **Deduplicate Weights with `model_aliases`**:
    - If community workflows reference different quantization filenames for the same component, map them in `model_aliases: { "<workflow_filename.safetensors>": "<model_id>" }` so `packages/colab/setup.py` rewrites the loader widgets at install time.

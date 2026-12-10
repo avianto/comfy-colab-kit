@@ -90,6 +90,18 @@ def test_invalid_profiles(mutate, msg):
         parse_profile(d, EXAMPLES_DIR / "moss-image")
 
 
+@pytest.mark.parametrize("dest", [
+    "gguf/model-Q6_K.gguf",
+    "frame_interpolation/film_net_fp16.safetensors",
+])
+def test_gguf_and_frame_interpolation_model_dirs_allowed(dest):
+    d = copy.deepcopy(raw("tiny"))
+    d["models"][0]["dest"] = dest
+    jsonschema.validate(d, SCHEMA)
+    p = parse_profile(d, ROOT)
+    assert p.models[d["models"][0]["id"]].dest == dest
+
+
 def test_schema_rejects_secret_keys_too():
     d = copy.deepcopy(raw("tiny"))
     d["api_key"] = "x"

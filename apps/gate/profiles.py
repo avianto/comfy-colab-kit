@@ -17,6 +17,9 @@ import yaml
 FORBIDDEN_KEY = re.compile(r"(token|secret|password|passwd|api[_-]?key|authorization|cookie|credential)", re.I)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 URL_RE = re.compile(r"^(https://[^\s?#]+|hf://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9_.-]+)?/[^\s?#]+)$")
+PIP_PKG_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?([<>=!~]=?[A-Za-z0-9.*+_-]+(,[<>=!~]=?[A-Za-z0-9.*+_-]+)*)?$"
+)
 MODEL_DIRS = {"checkpoints", "diffusion_models", "text_encoders", "clip", "vae", "loras", "upscale_models",
               "latent_upscale_models", "controlnet", "embeddings", "clip_vision", "unet", "rapid_moss", "model_patches"}
 
@@ -114,6 +117,7 @@ class Profile:
     app_default: str | None
     smoke: "Smoke | None"
     raw: dict = field(repr=False, default_factory=dict)
+    comfyui_pip_packages: tuple[str, ...] = ()
     #: loader filename (as written in an upstream workflow) -> model id it is remapped to at install time
     model_aliases: dict = field(default_factory=dict)
     fallback_accelerators: tuple[str, ...] = ()
@@ -344,6 +348,9 @@ def parse_profile(data: dict, path: Path) -> Profile:
     emp = comfy.get("extra_model_paths")
     if emp is not None and not isinstance(emp, dict):
         raise ProfileError(f"{pid}.comfyui.extra_model_paths must be a mapping (extra_model_paths.yaml content)")
+    raw_pip_pkgs = comfy.get("pip_packages") or []
+    if not isinstance(raw_pip_pkgs, list) or not all(isinstance(p, str) and PIP_PKG_RE.fullmatch(p) for p in raw_pip_pkgs):
+        raise ProfileError(f"{pid}.comfyui.pip_packages must be a list of PEP 508 package specifiers (no flags or URLs)")
     aliases = data.get("model_aliases") or {}
     if not isinstance(aliases, dict):
         raise ProfileError(f"{pid}.model_aliases must map a filename to a model id")
@@ -384,6 +391,7 @@ def parse_profile(data: dict, path: Path) -> Profile:
         comfyui_commit=str(_req(comfy, "commit", f"{pid}.comfyui")),
         comfyui_args=tuple(args), comfyui_settings=dict(settings),
         comfyui_env={str(k): str(v) for k, v in cenv.items()}, extra_model_paths=emp,
+        comfyui_pip_packages=tuple(raw_pip_pkgs),
         frontend_package=(data.get("frontend") or {}).get("package"),
         models=models, custom_nodes=nodes, workflows=workflows,
         app_default=app_default, smoke=smoke, raw=data,

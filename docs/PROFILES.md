@@ -140,6 +140,8 @@ To create your own model profile (e.g. for a custom Flux or SDXL setup):
    ```
   > [!TIP]
   > `app.inputs` supports either 2-tuples `[node_id, widget_name]` (automatic label inference) or 3-tuples `[node_id, widget_name, custom_label]`. For full App Mode serialization invariants and schema rules, see [`docs/APP_MODE.md`](APP_MODE.md).
+  >
+  > Custom nodes with unpinned `requirements.txt` can break against newer upstream libraries (e.g. `transformers>=5`); declare optional `comfyui.pip_packages` (such as `["transformers==4.57.6", "huggingface-hub==0.36.2"]`) to enforce exact PEP 508 pins after custom node installation.
 
 4. **Validate the profile**:
    ```bash

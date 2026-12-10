@@ -175,6 +175,14 @@
         "extra_model_paths": {
           "description": "Content of an extra_model_paths.yaml.",
           "type": "object"
+        },
+        "pip_packages": {
+          "description": "Extra or pinned PEP 508 pip requirement specs installed after custom node requirements (e.g. transformers==4.57.6).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(\\[[A-Za-z0-9._,-]+\\])?([<>=!~]=?[A-Za-z0-9.*+_-]+(,[<>=!~]=?[A-Za-z0-9.*+_-]+)*)?$"
+          }
         }
       }
     },

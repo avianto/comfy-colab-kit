@@ -113,6 +113,21 @@ def test_smoke_prompt_unwraps_request_body():
     assert m.smoke_prompt(g) == g
 
 
+def test_install_pip_packages_runs_uv_and_skips_when_empty(monkeypatch):
+    cmds = []
+    monkeypatch.setattr(setup, "sh", lambda cmd, check=True, quiet=False, env=None: cmds.append(cmd))
+    monkeypatch.setattr(setup, "PLAN", {"comfyui": {"pip_packages": []}, "pip_installer": "uv"})
+    setup.install_pip_packages()
+    assert cmds == []
+
+    monkeypatch.setattr(setup, "PLAN", {
+        "comfyui": {"pip_packages": ["transformers==4.57.6", "huggingface-hub==0.36.2"]},
+        "pip_installer": "uv",
+    })
+    setup.install_pip_packages()
+    assert cmds == ["uv pip install --system -q transformers==4.57.6 huggingface-hub==0.36.2 || pip install -q transformers==4.57.6 huggingface-hub==0.36.2"]
+
+
 
 def test_remap_models_rewrites_nodes_subgraphs_and_api_inputs():
     al = {"moss_image_sft_int8_convrot.safetensors": "moss_image_sft_bf16.safetensors"}

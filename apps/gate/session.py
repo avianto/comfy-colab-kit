@@ -587,7 +587,7 @@ class Session:
         fd.close()
         return fd.name
 
-    def _bootstrap_code(self) -> str:
+    def _bootstrap_code(self, model_store: str | None = None) -> str:
         secrets = {}
         tok = read_secret_file(self.settings.cf_tunnel_token_file)
         if tok:
@@ -604,7 +604,7 @@ class Session:
             "os.environ['KIT_PLAN']='/content/kit/plan.json'\n"
             # pass the download tuning through the kernel env: setup.py reads these directly,
             # so they work even if the plan json on the VM is an older shape
-            f"os.environ['KIT_MODEL_STORE']={json.dumps(self.settings.model_store)}\n"
+            f"os.environ['KIT_MODEL_STORE']={json.dumps(model_store or self.settings.model_store)}\n"
             f"os.environ['KIT_DL_CONNS']={json.dumps(str(self.settings.download_connections))}\n"
             # assign the result: a bare expression would make IPython pretty-print setup.py's globals
             "_kit = runpy.run_path('/content/kit/colab/setup.py', run_name='__main__'); del _kit\n"
@@ -789,7 +789,7 @@ class Session:
             timeout = self.settings.auto_stop.boot_timeout_min * 60
             for attempt in range(1, 4):
                 try:
-                    async for line in self.colab.exec_stream(name, self._bootstrap_code(), min(timeout, 900)):
+                    async for line in self.colab.exec_stream(name, self._bootstrap_code(plan.get("model_store")), min(timeout, 900)):
                         self.handle_line(line)
                     break
                 except ColabError as ce:

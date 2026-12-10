@@ -125,6 +125,14 @@
       "description": "Request --high-mem system RAM when supported by the allocated accelerator (A100, T4, CPU).",
       "default": false
     },
+    "model_store": {
+      "type": "string",
+      "enum": [
+        "disk",
+        "ram"
+      ],
+      "description": "Optional per-profile override for MODEL_STORE ('disk' or 'ram' tmpfs). When omitted, uses the gate's MODEL_STORE setting."
+    },
     "comfyui": {
       "type": "object",
       "required": [

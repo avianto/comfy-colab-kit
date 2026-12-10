@@ -316,7 +316,7 @@ def setup_model_store(plan):
     (the 24.9 GB default profile lands ~45 s instead of ~68 s) and lets ComfyUI boot faster.
     It costs ~25 GB of RAM, so it is opt-in and falls back to disk whenever RAM is too tight.
     """
-    mode = os.environ.get("KIT_MODEL_STORE", PLAN.get("model_store", "disk"))
+    mode = (plan.get("model_store") if isinstance(plan, dict) else None) or os.environ.get("KIT_MODEL_STORE") or "disk"
     if mode != "ram":
         return None
     total = sum(int((m.get("size_gb") or 0) * 1e9) for m in plan["models"])

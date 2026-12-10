@@ -76,7 +76,7 @@ def build_plan(profile: Profile, settings: Settings, workflow_ids: list[str] | N
         "fast_start": settings.fast_start,
         "download_concurrency": settings.download_concurrency,
         "download_connections": settings.download_connections,
-        "model_store": settings.model_store,
+        "model_store": profile.model_store or settings.model_store,
         "xet_high_performance": settings.xet_high_performance,
         "pip_installer": settings.pip_installer,
         "watchdog_gate_lost_min": settings.auto_stop.watchdog_gate_lost_min,

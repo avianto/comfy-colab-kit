@@ -25,6 +25,7 @@ MODEL_DIRS = {"checkpoints", "diffusion_models", "text_encoders", "clip", "vae",
 RESERVED_ARGS = {"--listen", "--port", "--output-directory", "--disable-auto-launch", "--extra-model-paths-config"}
 RESERVED_ENV = {"CF_TUNNEL_TOKEN", "HF_TOKEN", "KIT_GATE_URL", "KIT_PROFILE_JSON"}
 VALID_ACCELERATORS = ("L4", "A100", "T4", "H100", "G4")
+VALID_MODEL_STORES = ("disk", "ram")
 
 
 class ProfileError(ValueError):
@@ -118,6 +119,7 @@ class Profile:
     model_aliases: dict = field(default_factory=dict)
     fallback_accelerators: tuple[str, ...] = ()
     high_mem: bool = False
+    model_store: str | None = None
     model_aliases_by_gpu: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def effective_model_aliases(self, accelerator: str | None = None) -> dict[str, str]:
@@ -359,6 +361,10 @@ def parse_profile(data: dict, path: Path) -> Profile:
     raw_high_mem = data.get("high_mem", False)
     if not isinstance(raw_high_mem, bool):
         raise ProfileError(f"{pid}.high_mem must be a boolean")
+    raw_model_store = data.get("model_store")
+    if raw_model_store is not None:
+        if not isinstance(raw_model_store, str) or raw_model_store not in VALID_MODEL_STORES:
+            raise ProfileError(f"{pid}.model_store must be one of {list(VALID_MODEL_STORES)}, got {raw_model_store!r}")
     raw_gpu_aliases = data.get("model_aliases_by_gpu") or {}
     if not isinstance(raw_gpu_aliases, dict):
         raise ProfileError(f"{pid}.model_aliases_by_gpu must map GPU tier to filename->model id")
@@ -378,6 +384,7 @@ def parse_profile(data: dict, path: Path) -> Profile:
         model_aliases={str(k): str(v) for k, v in aliases.items()},
         fallback_accelerators=tuple(raw_fallbacks),
         high_mem=raw_high_mem,
+        model_store=raw_model_store,
         model_aliases_by_gpu=gpu_aliases,
         id=pid, title=str(data.get("title", pid)), path=path,
         accelerator=accel,

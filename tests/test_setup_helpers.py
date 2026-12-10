@@ -100,6 +100,11 @@ def test_comfy_cmd_uses_profile_args(monkeypatch):
     assert cmd.count("--listen") == 1
 
 
+def test_setup_model_store_plan_overrides_env(monkeypatch):
+    monkeypatch.setenv("KIT_MODEL_STORE", "ram")
+    assert setup.setup_model_store({"model_store": "disk", "models": [{"size_gb": 1.0}]}) is None
+
+
 def test_smoke_prompt_unwraps_request_body():
     import importlib.util, pathlib
     p = pathlib.Path(__file__).parent.parent / "packages/colab/setup.py"

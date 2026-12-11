@@ -574,10 +574,11 @@ class Downloads:
             if hm:
                 self._hf(m, hm.group(1), hm.group(2), hm.group(3), target)
             else:
-                rc = sh(f"aria2c -q -x16 -s16 -k1M -d '{os.path.dirname(target)}' -o '{os.path.basename(target)}' '{m['url']}'",
+                rc = sh(f"aria2c -q -x16 -s16 -k1M --user-agent='comfy-colab-kit' -d '{os.path.dirname(target)}' -o '{os.path.basename(target)}' '{m['url']}'",
                         check=False, quiet=True) if shutil.which("aria2c") else 1
                 if rc:
-                    with urllib.request.urlopen(m["url"], timeout=60) as r, open(target + ".part", "wb") as f:
+                    req = urllib.request.Request(m["url"], headers={"User-Agent": "comfy-colab-kit"})
+                    with urllib.request.urlopen(req, timeout=60) as r, open(target + ".part", "wb") as f:
                         shutil.copyfileobj(r, f, 8 << 20)
                     os.replace(target + ".part", target)
                 if m.get("sha256"):

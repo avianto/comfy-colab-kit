@@ -156,6 +156,53 @@ p = os.path.join(d, 'a.bin'); open(p, 'wb').write(b'x' * 1000); print(p)
     assert p["bytes_total"] == 1000 and p["core_done"] is True
 
 
+def test_non_hf_download_sends_user_agent(tmp_path, monkeypatch):
+    import io
+    import urllib.request
+
+    monkeypatch.setattr(setup, "COMFY", str(tmp_path / "ComfyUI"))
+    monkeypatch.setattr(setup, "STORE_ROOT", None)
+    monkeypatch.setattr(setup.shutil, "which", lambda _cmd: None)
+
+    seen_reqs = []
+
+    class _BytesCtx(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
+    def _fake_urlopen(req, timeout=60):
+        seen_reqs.append(req)
+        return _BytesCtx(b"lora-bytes")
+
+    monkeypatch.setattr(setup.urllib.request, "urlopen", _fake_urlopen)
+
+    m1 = {"id": "civit", "dest": "loras/test.safetensors",
+          "url": "https://civitai.com/api/download/models/2615554", "size_gb": 0.000001, "core": True}
+    dl = setup.Downloads([m1], 1, busy=lambda: False)
+    dl._one(m1)
+
+    assert len(seen_reqs) == 1
+    assert isinstance(seen_reqs[0], urllib.request.Request)
+    assert seen_reqs[0].get_header("User-agent") == "comfy-colab-kit"
+    assert (tmp_path / "ComfyUI/models/loras/test.safetensors").read_bytes() == b"lora-bytes"
+
+    cmds = []
+    monkeypatch.setattr(setup.shutil, "which", lambda cmd: "/usr/bin/aria2c" if cmd == "aria2c" else None)
+    monkeypatch.setattr(setup, "sh", lambda cmd, check=True, quiet=False, env=None: (cmds.append(cmd), 0)[1])
+
+    m2 = {"id": "civit2", "dest": "loras/test2.safetensors",
+          "url": "https://civitai.com/api/download/models/2615554", "size_gb": 0.000001, "core": True}
+    dl2 = setup.Downloads([m2], 1, busy=lambda: False)
+    dl2._one(m2)
+
+    assert len(cmds) == 1
+    assert "--user-agent='comfy-colab-kit'" in cmds[0]
+
+
 def test_prepare_controlnet_workflow_attaches_ref_image():
     import yaml
 

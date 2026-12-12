@@ -1145,6 +1145,8 @@ async def background(app: web.Application) -> None:
     while True:
         await asyncio.sleep(30)
         try:
+            if s.machine.state != State.READY:
+                consecutive_probe_failures = 0
             if s.machine.state == State.READY:
                 # Touch the Colab kernel regularly: the setup script returns after boot so the
                 # kernel is free for execs, and an exec every ~90 s is what keeps the runtime
@@ -1156,9 +1158,7 @@ async def background(app: web.Application) -> None:
                 probe_ok = await proxy.probe()
                 if not probe_ok:
                     consecutive_probe_failures += 1
-                    if consecutive_probe_failures >= 3:
-                        log.warning("backend probe failed %d times; reconciling with colab", consecutive_probe_failures)
-                        await s.reconcile()
+                    await s.backend_probe_failed(consecutive_probe_failures)
                 else:
                     consecutive_probe_failures = 0
                     try:

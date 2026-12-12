@@ -33,6 +33,9 @@ from .state import BOOT_STATES, Event, Machine, State
 
 log = logging.getLogger("gate.session")
 
+RECONCILE_AFTER_PROBE_FAILURES = 3
+BACKEND_DEAD_AFTER_PROBE_FAILURES = 4
+
 _SECRET_PATTERNS = [
     re.compile(r"Bearer\s+[A-Za-z0-9_\-\.]{20,}", re.IGNORECASE),
     re.compile(r"hf_[A-Za-z0-9]{20,}"),
@@ -275,6 +278,26 @@ class Session:
             if self.machine.is_booting:
                 # setup output stream is lost on restart; the VM keeps booting, readiness is probed via the tunnel
                 self.bus.publish("log", "gate restarted during boot; re-attaching and probing backend")
+
+    async def backend_probe_failed(self, consecutive_failures: int) -> None:
+        """Called by the background loop for every failed backend probe while READY (one probe per ~30 s).
+
+        A ComfyUI process that died on a live VM (e.g. killed for running out of memory) never makes the
+        VM disappear, so reconcile alone would stay READY forever with jobs stuck in `running`.
+        """
+        if consecutive_failures < RECONCILE_AFTER_PROBE_FAILURES:
+            return
+        log.warning("backend probe failed %d times; reconciling with colab", consecutive_failures)
+        await self.reconcile()
+        if consecutive_failures < BACKEND_DEAD_AFTER_PROBE_FAILURES:
+            return
+        async with self.lock:
+            if self.machine.state != State.READY:
+                return
+            reason = (f"ComfyUI stopped answering ({consecutive_failures} failed probes) while the VM is up; "
+                      "it likely crashed (e.g. out of memory)")
+            self.bus.publish("log", reason)
+            self.machine.to(State.FAILED, reason)
 
     def _force(self, st: State, reason: str) -> None:
         m = self.machine

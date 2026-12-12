@@ -316,3 +316,28 @@ async def test_owner_only_control_session_policy(tmp_path):
 
 
 
+
+
+async def test_dead_comfyui_on_live_vm_fails_session_and_auto_stops(tmp_path):
+    colab = FakeColab()
+    s = make(tmp_path, colab)
+    await s.wake(None)
+    await wait_for(lambda: s.machine.state == State.READY)
+    for failures in (1, 2, 3):
+        await s.backend_probe_failed(failures)
+    assert s.machine.state == State.READY and "sessions" in colab.calls
+    await s.backend_probe_failed(4)
+    assert s.machine.state == State.FAILED and "out of memory" in s.machine.reason
+    decision = await s.tick()
+    assert decision.stop and decision.reason == "failed"
+    assert s.machine.state == State.SLEEPING and "stop" in colab.calls
+
+
+async def test_probe_failures_with_vm_gone_go_to_sleep(tmp_path):
+    colab = FakeColab()
+    s = make(tmp_path, colab)
+    await s.wake(None)
+    await wait_for(lambda: s.machine.state == State.READY)
+    colab.live.clear()
+    await s.backend_probe_failed(3)
+    assert s.machine.state == State.SLEEPING

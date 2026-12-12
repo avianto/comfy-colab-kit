@@ -25,7 +25,7 @@ JSON Schema validation specification: [`packages/schemas/profile.schema.json`](.
 1. **Never author original workflows**: Only community-published or official workflows are used, preserved in their authentic state.
 2. **Vendor only with permissive OSI licenses**: If a workflow is Apache-2.0 or MIT, place the JSON file in `workflows/`, reference it via `file:`, and record `upstream_url` + `upstream_sha256`.
 3. **Reference by URL otherwise**: If a workflow lacks a license, has GPL dependencies, or is from a gated repo, reference it via `url:`; it is downloaded directly from the author during Colab setup.
-4. **Weights are strictly URL-only**: Model checkpoints and LoRAs are never stored in git. They are fetched on-demand using public URLs (`hf://owner/repo[@rev]/path` or `https://`), verified by SHA-256.
+4. **Weights are strictly URL-only**: Model checkpoints and LoRAs are never stored in git. They are fetched on-demand using public URLs (`hf://owner/repo[@rev]/path` or `https://`, including Civitai), verified by SHA-256.
 
 ---
 
@@ -150,6 +150,22 @@ To create your own model profile (e.g. for a custom Flux or SDXL setup):
    python scripts/validate-profile.py profiles/custom/my-model/
    ```
    *Expected output*: `ok  my-model       1 workflows, wake download ~12.50 GB`
+
+### Civitai models
+
+Models hosted on [Civitai](https://civitai.com) (`civitai.com` or `civitai.red`) work as plain `https://` model URLs. Use the version download endpoint, without a query string:
+
+```yaml
+models:
+  - id: my-lora
+    dest: loras/my_lora.safetensors
+    url: https://civitai.com/api/download/models/<modelVersionId>
+    license: '<license from the model page>'
+    size_gb: 0.2
+    sha256: <SHA256 from https://civitai.com/api/v1/model-versions/<modelVersionId>>
+```
+
+Public files download without a key. Login-gated or mature files need a read-only Civitai API key: save it in a file and set `CIVITAI_TOKEN_FILE` on the gate host (see [`.env.example`](../.env.example)). The key travels to Colab like `HF_TOKEN`, is sent only to Civitai hosts, and is dropped on the redirect to Civitai's storage server. Set `sha256`: without it, a rejected download that returns an HTML login page could be saved as the model file.
 
 ---
 

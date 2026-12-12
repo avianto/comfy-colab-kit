@@ -167,6 +167,7 @@
               "enum": [
                 "CF_TUNNEL_TOKEN",
                 "HF_TOKEN",
+                "CIVITAI_TOKEN",
                 "KIT_GATE_URL",
                 "KIT_PROFILE_JSON"
               ]

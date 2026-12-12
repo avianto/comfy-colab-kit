@@ -123,6 +123,7 @@ class Settings:
     cf_service_token_file: str = ""
     cf_tunnel_token_file: str = ""
     hf_token_file: str = ""
+    civitai_token_file: str = ""
     agent_token_file: str = ""
     colab_bin: str = "colab"
     colab_token_dir: str = ""
@@ -239,6 +240,7 @@ class Settings:
             cf_service_token_file=(env.get("CF_SERVICE_TOKEN_FILE") or "").strip(),
             cf_tunnel_token_file=(env.get("CF_TUNNEL_TOKEN_FILE") or "").strip(),
             hf_token_file=(env.get("HF_TOKEN_FILE") or "").strip(),
+            civitai_token_file=(env.get("CIVITAI_TOKEN_FILE") or "").strip(),
             agent_token_file=(env.get("AGENT_TOKEN_FILE") or "").strip(),
             colab_bin=(env.get("COLAB_BIN") or "colab").strip(),
             colab_token_dir=(env.get("COLAB_TOKEN_DIR") or ("/data/colab-cli" if os.path.isdir("/data") and os.access("/data", os.W_OK) else "./data/colab-cli")).strip(),

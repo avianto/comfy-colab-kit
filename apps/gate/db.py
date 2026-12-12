@@ -888,10 +888,13 @@ class GateDB:
             ).fetchone()
             return row is not None
 
-    def delete_job(self, job_id: str, delete_unshared_outputs: bool = False) -> dict[str, Any] | None:
+    def delete_job(
+        self, job_id: str, delete_unshared_outputs: bool = False, *, record_tombstone: bool = True
+    ) -> dict[str, Any] | None:
         with self._get_conn() as conn:
             row = conn.execute(
-                "SELECT id, client_prompt_id, comfy_prompt_id, profile_id, created_at, finished_at FROM jobs WHERE id = ?",
+                "SELECT id, client_prompt_id, comfy_prompt_id, profile_id, created_at, started_at, finished_at"
+                " FROM jobs WHERE id = ?",
                 (job_id,),
             ).fetchone()
             if not row:
@@ -902,7 +905,7 @@ class GateDB:
                 if pid and pid not in prompt_ids:
                     prompt_ids.append(pid)
             now = time.time()
-            for pid in prompt_ids:
+            for pid in prompt_ids if record_tombstone else []:
                 conn.execute(
                     "INSERT OR REPLACE INTO deleted_prompts (prompt_id, deleted_at) VALUES (?, ?)",
                     (pid, now),
@@ -934,6 +937,7 @@ class GateDB:
                 "prompt_ids": prompt_ids,
                 "profile_id": str(row["profile_id"] or ""),
                 "created_at": row["created_at"],
+                "started_at": row["started_at"],
                 "finished_at": row["finished_at"],
             }
 

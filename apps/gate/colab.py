@@ -74,7 +74,10 @@ class ColabCLI:
             raise ColabError(f"colab {args[0]} timed out") from e
         except asyncio.CancelledError:
             # A stopped wake must not leave colab new retrying for an unmanaged VM.
-            proc.kill()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
             raise
         text = out.decode(errors="replace")
         if proc.returncode:

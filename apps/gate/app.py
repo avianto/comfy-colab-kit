@@ -753,9 +753,11 @@ async def mcp_endpoint(request: web.Request) -> web.Response:
                 return _mcp_ok(req_id, json.dumps(_enrich_job_urls(job, public_base), indent=2, ensure_ascii=False))
             else:
                 delete_files = bool(args.get("delete_files", False))
-                ok = await job_manager.delete_job(job_id, delete_files=delete_files)
-                if not ok:
+                outcome = await job_manager.delete_job(job_id, delete_files=delete_files)
+                if outcome == "not_found":
                     return _mcp_err(req_id, f"Job {job_id!r} not found")
+                if outcome == "active":
+                    return _mcp_err(req_id, f"Job {job_id!r} is running or archiving; cancel it first")
                 return _mcp_ok(req_id, json.dumps({"deleted": True, "id": job_id, "delete_files": delete_files}, indent=2))
 
         elif tool_name == "gate_storage_status":
@@ -1021,9 +1023,11 @@ async def delete_job_route(request: web.Request) -> web.Response:
         request.query.get("delete_files", "").strip().lower() in ("1", "true")
         or request.query.get("delete_unshared_outputs", "").strip().lower() in ("1", "true")
     )
-    ok = await request.app[JOBS].delete_job(job_id, delete_files=delete_files)
-    if not ok:
+    outcome = await request.app[JOBS].delete_job(job_id, delete_files=delete_files)
+    if outcome == "not_found":
         return err(404, "not_found", f"job {job_id!r} not found")
+    if outcome == "active":
+        return err(409, "job_active", f"job {job_id!r} is running or archiving; cancel it first")
     return web.json_response({"deleted": True, "id": job_id})
 
 

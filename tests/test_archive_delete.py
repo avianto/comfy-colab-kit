@@ -198,7 +198,7 @@ async def test_gdrive_delete_job_cleans_blob_manifest_and_empty_folder(tmp_path:
             db.link_job_asset(job["id"], in_asset["id"], "input")
             db.link_job_asset(job["id"], out_asset["id"], "output")
 
-            assert await jm.delete_job(job["id"], delete_files=True) is True
+            assert await jm.delete_job(job["id"], delete_files=True) == "deleted"
             await jm.wait_cleanup()
 
             active_names = {item["name"] for item in gd._files.values() if not item.get("trashed")}
@@ -230,3 +230,97 @@ async def test_local_store_delete_job_dir_removes_manifest_and_empty_dir(tmp_pat
     assert await store.delete_job_dir("archive/tiny/2026-12/job_nonempty") is True
     assert not (nonempty_dir / "job.json").exists()
     assert (nonempty_dir / "keep.mp4").is_file()
+
+
+@pytest.mark.asyncio
+async def test_failed_history_archive_is_retried_on_next_sync(tmp_path: Path) -> None:
+    pid = str(uuid.uuid4())
+    history_payload = {
+        pid: {
+            "prompt": [0, pid, {"3": {"class_type": "KSampler", "inputs": {"seed": 1}}}, {}, []],
+            "outputs": {"9": {"images": [{"filename": "clip.png", "subfolder": "", "type": "output"}]}},
+            "status": {"status_str": "success", "completed": True, "messages": []},
+        }
+    }
+    view_calls = 0
+
+    async def handle_history_get(_req: web.Request) -> web.Response:
+        return web.json_response(history_payload)
+
+    async def handle_view(_req: web.Request) -> web.Response:
+        nonlocal view_calls
+        view_calls += 1
+        if view_calls == 1:
+            return web.Response(status=503)
+        return web.Response(body=TINY_PNG, content_type="image/png")
+
+    backend = web.Application()
+    backend.router.add_get("/history", handle_history_get)
+    backend.router.add_get("/view", handle_view)
+    backend_srv = TestServer(backend)
+    await backend_srv.start_server()
+    try:
+        settings = Settings.from_env({
+            "AUTH_DISABLED": "true",
+            "STATE_DIR": str(tmp_path / "state"),
+            "ARCHIVE_DIR": str(tmp_path / "archive"),
+            "THUMBS_DIR": str(tmp_path / "thumbs"),
+            "ARCHIVE_BACKEND": "local",
+            "DEFAULT_PROFILE": "tiny",
+            "BACKEND_URL": f"http://127.0.0.1:{backend_srv.port}",
+            "AGENT_TOKEN_FILE": "",
+        })
+        app = build_app(settings, FakeColab(), {"tiny": load_profile(ROOT / "tests/fixtures/profiles/tiny")},
+                        run_background=False, run_dispatcher=False)
+        jm = app[JOBS]
+        jm.proxy.backend = f"http://127.0.0.1:{backend_srv.port}"
+        app[SESSION].machine.profile = "tiny"
+        app[SESSION].machine.to(State.ALLOCATING, "alloc")
+        app[SESSION].machine.to(State.INSTALLING, "inst")
+        app[SESSION].machine.to(State.READY, "ready for test")
+        try:
+            assert await jm.sync_backend_history() == 0
+            assert view_calls == 1
+            assert jm.db.is_prompt_deleted(pid) is False
+            assert await jm.sync_backend_history() == 1
+        finally:
+            await jm.proxy.close()
+    finally:
+        await backend_srv.close()
+
+
+def _local_job_manager(tmp_path: Path) -> JobManager:
+    settings = Settings.from_env({"AUTH_DISABLED": "true", "STATE_DIR": str(tmp_path / "state"), "AGENT_TOKEN_FILE": ""})
+    app = build_app(settings, FakeColab(), {"tiny": load_profile(ROOT / "tests/fixtures/profiles/tiny")},
+                    run_background=False, run_dispatcher=False)
+    db = GateDB(tmp_path / "state" / "gate.db")
+    db.ensure_initialized()
+    return JobManager(settings, app[SESSION], app[JOBS].proxy, db, LocalArchiveStore(tmp_path / "archive"),
+                      thumbs_dir=tmp_path / "thumbs")
+
+
+@pytest.mark.asyncio
+async def test_delete_refuses_running_and_archiving_jobs(tmp_path: Path) -> None:
+    jm = _local_job_manager(tmp_path)
+    for status in ("running", "archiving"):
+        job = jm.db.create_job(client_prompt_id=str(uuid.uuid4()), profile_id="tiny",
+                               prompt_json={}, status=status)
+        assert await jm.delete_job(job["id"], delete_files=True) == "active"
+        assert jm.db.get_job(job["id"], include_prompt=False) is not None
+    assert await jm.delete_job("missing") == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_manifest_in_started_at_month(tmp_path: Path) -> None:
+    jm = _local_job_manager(tmp_path)
+    november_end, december_start = 1764547140.0, 1764547260.0
+    job = jm.db.create_job(client_prompt_id=str(uuid.uuid4()), profile_id="tiny", prompt_json={},
+                           status="queued", created_at=november_end)
+    jm.db.update_job_status(job["id"], "failed", started_at=december_start)
+    await jm.store.put_job_manifest("tiny", "2025-12", job["id"], {"id": job["id"]})
+    job_dir = tmp_path / "archive" / "archive" / "tiny" / "2025-12" / job["id"]
+    assert (job_dir / "job.json").is_file()
+
+    assert await jm.delete_job(job["id"], delete_files=True) == "deleted"
+    await jm.wait_cleanup()
+    assert not job_dir.exists()

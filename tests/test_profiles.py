@@ -113,6 +113,27 @@ def test_schema_rejects_secret_keys_too():
         jsonschema.validate(d, SCHEMA)
 
 
+def test_profile_model_store_override_and_validation():
+    d = copy.deepcopy(raw("tiny"))
+    p_default = parse_profile(d, ROOT)
+    assert p_default.model_store is None
+    s_ram = Settings.from_env({"AUTH_DISABLED": "true", "MODEL_STORE": "ram"})
+    assert build_plan(p_default, s_ram)["model_store"] == "ram"
+
+    d["model_store"] = "disk"
+    jsonschema.validate(d, SCHEMA)
+    p_disk = parse_profile(d, ROOT)
+    assert p_disk.model_store == "disk"
+    assert build_plan(p_disk, s_ram)["model_store"] == "disk"
+
+    d_bad = copy.deepcopy(raw("tiny"))
+    d_bad["model_store"] = "tmpfs"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(d_bad, SCHEMA)
+    with pytest.raises(ProfileError, match="model_store"):
+        parse_profile(d_bad, ROOT)
+
+
 def test_load_all_collects_errors(tmp_path):
     ok, errors = load_all(["tests/fixtures/profiles/tiny", "profiles/examples/qwen-image", str(tmp_path / "missing")], ROOT)
     assert {"tiny", "qwen-image"} <= set(ok) and len(errors) == 1

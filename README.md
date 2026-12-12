@@ -233,6 +233,7 @@ Autonomous coding agents (Claude Code, Cursor, OpenClaw, Codex, LangGraph) can w
 
 Workflows are **only** community-published ones, fetched from the author with source and license recorded.
 Format and passthrough options: [docs/PROFILES.md](docs/PROFILES.md).
+Models can come from Hugging Face or any `https://` URL, including [Civitai](https://civitai.com) (`civitai.com` / `civitai.red`); login-gated Civitai files need `CIVITAI_TOKEN_FILE` ([details](docs/PROFILES.md#civitai-models)).
 
 > [!TIP]
 > **Need a different model or a non-ComfyUI Colab service?**

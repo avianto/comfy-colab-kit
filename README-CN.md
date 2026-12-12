@@ -230,6 +230,7 @@ docker compose -f deploy/docker-compose.yml up -d
 | [`minimax-h3-image`](profiles/examples/minimax-h3-image/) | MiniMax-H3-Image：33.1B DiT W4A8 L4 专属极速默认，Qwen3-VL 32B INT8，6 步原生 4K 文生图与多参考图编辑 | 核心约 44.9 GB / 约 79 GB |
 
 工作流**只用**社区已发布的版本，从作者处下载并记录来源与许可证。格式与透传选项见 [docs/PROFILES.md](docs/PROFILES.md)。
+模型可来自 Hugging Face 或任意 `https://` 链接，包括 [Civitai](https://civitai.com)（`civitai.com` / `civitai.red`）；需要登录的 Civitai 文件需设置 `CIVITAI_TOKEN_FILE`（[详情](docs/PROFILES.md#civitai-models)）。
 
 > [!TIP]
 > **没有你想用的模型 Profile？或者想用这套架构跑其他 Colab GPU 服务？**

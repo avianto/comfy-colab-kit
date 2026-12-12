@@ -57,6 +57,7 @@ Comfy Colab Kit uses Cloudflare Access to provide seamless email one-time passco
 - Navigate to **Settings** > **Access Tokens** > **Create new token**.
 - Type: **Read**.
 - Save the token string in `secrets/hf_token`. This avoids strict download rate limits and grants access to community models.
+- Optional, for Civitai: create an API key at **civitai.com > Account Settings > API Keys**, save it in `secrets/civitai_token`, and point `CIVITAI_TOKEN_FILE` at it. Needed for login-gated or mature files on `civitai.com` / `civitai.red`.
 
 ### 1.5 Agent Bearer Token (`agent_token`)
 - Generate a secure random alphanumeric token:

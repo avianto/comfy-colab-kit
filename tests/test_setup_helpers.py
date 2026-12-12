@@ -203,6 +203,50 @@ def test_non_hf_download_sends_user_agent(tmp_path, monkeypatch):
     assert "--user-agent='comfy-colab-kit'" in cmds[0]
 
 
+def test_civitai_download_sends_token_without_aria2c(tmp_path, monkeypatch):
+    import io
+
+    monkeypatch.setattr(setup, "COMFY", str(tmp_path / "ComfyUI"))
+    monkeypatch.setattr(setup, "STORE_ROOT", None)
+    monkeypatch.setenv("CIVITAI_TOKEN", "civitai-secret")
+    monkeypatch.setattr(setup.shutil, "which", lambda cmd: "/usr/bin/aria2c")
+    monkeypatch.setattr(setup, "sh", lambda *a, **k: pytest.fail("aria2c must not get the Civitai token"))
+
+    seen = {}
+
+    class _Opener:
+        def open(self, req, timeout=60):
+            seen["req"] = req
+            return io.BytesIO(b"lora-bytes")
+
+    def _build_opener(*handlers):
+        seen["handlers"] = handlers
+        return _Opener()
+
+    monkeypatch.setattr(setup.urllib.request, "build_opener", _build_opener)
+
+    m = {"id": "civit", "dest": "loras/red.safetensors",
+         "url": "https://civitai.red/api/download/models/2615554", "size_gb": 0.000001, "core": True}
+    setup.Downloads([m], 1, busy=lambda: False)._one(m)
+
+    assert seen["req"].get_header("Authorization") == "Bearer civitai-secret"
+    assert seen["handlers"] == (setup.CivitaiRedirect,)
+    assert (tmp_path / "ComfyUI/models/loras/red.safetensors").read_bytes() == b"lora-bytes"
+
+
+def test_civitai_redirect_drops_token_off_civitai():
+    import urllib.request
+
+    handler = setup.CivitaiRedirect()
+    req = urllib.request.Request("https://civitai.com/api/download/models/1",
+                                 headers={"Authorization": "Bearer t", "User-Agent": "comfy-colab-kit"})
+    hop = handler.redirect_request(req, None, 307, "", {}, "https://civitai.red/api/download/models/1")
+    assert hop.get_header("Authorization") == "Bearer t"
+    storage = handler.redirect_request(req, None, 307, "", {}, "https://b2.civitai.com/file?sig=x")
+    assert storage.get_header("Authorization") is None
+    assert storage.get_header("User-agent") == "comfy-colab-kit"
+
+
 def test_prepare_controlnet_workflow_attaches_ref_image():
     import yaml
 

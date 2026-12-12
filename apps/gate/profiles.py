@@ -23,7 +23,7 @@ MODEL_DIRS = {"checkpoints", "diffusion_models", "text_encoders", "clip", "vae",
 
 #: flags the kit sets itself (the tunnel and gate depend on them)
 RESERVED_ARGS = {"--listen", "--port", "--output-directory", "--disable-auto-launch", "--extra-model-paths-config"}
-RESERVED_ENV = {"CF_TUNNEL_TOKEN", "HF_TOKEN", "KIT_GATE_URL", "KIT_PROFILE_JSON"}
+RESERVED_ENV = {"CF_TUNNEL_TOKEN", "HF_TOKEN", "CIVITAI_TOKEN", "KIT_GATE_URL", "KIT_PROFILE_JSON"}
 VALID_ACCELERATORS = ("L4", "A100", "T4", "H100", "G4")
 
 

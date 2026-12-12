@@ -1,5 +1,5 @@
 # comfy-colab-kit — runs INSIDE the Colab kernel (started by comfy-gate via `colab exec`).
-# Input:  KIT_PLAN=/content/kit/plan.json (built by gate/plan.py), optional CF_TUNNEL_TOKEN / HF_TOKEN in env.
+# Input:  KIT_PLAN=/content/kit/plan.json (built by gate/plan.py), optional CF_TUNNEL_TOKEN / HF_TOKEN / CIVITAI_TOKEN in env.
 # Output protocol on stdout (parsed by gate/session.py):
 #   KIT_STAGE <name> start|done <secs>|fail      KIT_PROGRESS <key> <json>
 #   KIT_READY <json timings>                     KIT_FAILED stage=<name> error=<repr>
@@ -91,6 +91,16 @@ def fetch(url, timeout=60):
 
 
 HF_RE = re.compile(r"^https://huggingface\.co/([^/]+/[^/]+)/resolve/([^/]+)/(.+)$")
+CIVITAI_RE = re.compile(r"^https://civitai\.(com|red)/")
+
+
+class CivitaiRedirect(urllib.request.HTTPRedirectHandler):
+    # the token may follow civitai.com <-> civitai.red hops, never the signed storage URL
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not CIVITAI_RE.match(newurl):
+            new.headers = {k: v for k, v in new.headers.items() if k.lower() != "authorization"}
+        return new
 
 
 # ─────────────────────────── downloads ───────────────────────────
@@ -574,11 +584,18 @@ class Downloads:
             if hm:
                 self._hf(m, hm.group(1), hm.group(2), hm.group(3), target)
             else:
+                civitai_token = os.environ.get("CIVITAI_TOKEN") if CIVITAI_RE.match(m["url"]) else None
+                # authenticated Civitai skips aria2c: it would forward the token across redirects or need it in argv
                 rc = sh(f"aria2c -q -x16 -s16 -k1M --user-agent='comfy-colab-kit' -d '{os.path.dirname(target)}' -o '{os.path.basename(target)}' '{m['url']}'",
-                        check=False, quiet=True) if shutil.which("aria2c") else 1
+                        check=False, quiet=True) if shutil.which("aria2c") and not civitai_token else 1
                 if rc:
                     req = urllib.request.Request(m["url"], headers={"User-Agent": "comfy-colab-kit"})
-                    with urllib.request.urlopen(req, timeout=60) as r, open(target + ".part", "wb") as f:
+                    if civitai_token:
+                        req.add_header("Authorization", "Bearer " + civitai_token)
+                        response = urllib.request.build_opener(CivitaiRedirect).open(req, timeout=60)
+                    else:
+                        response = urllib.request.urlopen(req, timeout=60)
+                    with response as r, open(target + ".part", "wb") as f:
                         shutil.copyfileobj(r, f, 8 << 20)
                     os.replace(target + ".part", target)
                 if m.get("sha256"):
@@ -1476,6 +1493,7 @@ def main():
     cenv = {**os.environ, **{k: str(v) for k, v in (cfg.get("env") or {}).items()}}
     cenv.pop("CF_TUNNEL_TOKEN", None)
     cenv.pop("HF_TOKEN", None)
+    cenv.pop("CIVITAI_TOKEN", None)
     subprocess.Popen(comfy_cmd(), cwd=COMFY, env=cenv, stdout=open(f"{LOG}/comfyui.log", "w"),
                      stderr=subprocess.STDOUT, start_new_session=True)
     ts("download_wait")

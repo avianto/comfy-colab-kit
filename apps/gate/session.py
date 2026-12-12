@@ -39,7 +39,7 @@ _SECRET_PATTERNS = [
     re.compile(r"ya29\.[A-Za-z0-9_\-\.]+"),
     re.compile(r"1//[A-Za-z0-9_\-\.]+"),
     re.compile(r"ey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6,}"),
-    re.compile(r"(?:CF_TUNNEL_TOKEN|HF_TOKEN)['\":= ]+([A-Za-z0-9_\-\.]{20,})"),
+    re.compile(r"(?:CF_TUNNEL_TOKEN|HF_TOKEN|CIVITAI_TOKEN)['\":= ]+([A-Za-z0-9_\-\.]{20,})"),
 ]
 
 
@@ -595,6 +595,9 @@ class Session:
         hf = read_secret_file(self.settings.hf_token_file)
         if hf:
             secrets["HF_TOKEN"] = hf
+        civitai = read_secret_file(self.settings.civitai_token_file)
+        if civitai:
+            secrets["CIVITAI_TOKEN"] = civitai
         # secrets travel on stdin only and live in the kernel's memory
         return (
             "import os, json, runpy, subprocess\n"

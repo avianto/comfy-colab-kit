@@ -2308,12 +2308,14 @@ function renderArchiveGrid(){
   pinBtn.onclick=()=>jobAction(job.id,"pin",{pinned:!job.pinned});
   actions.appendChild(pinBtn);
 
-  const retryBtn=document.createElement("button");
-  retryBtn.type="button";
-  retryBtn.className="arch-act";
-  retryBtn.textContent=t("archive_retry");
-  retryBtn.onclick=()=>jobAction(job.id,"retry");
-  actions.appendChild(retryBtn);
+  if(st!=="queued"&&st!=="running"&&st!=="archiving"){
+   const retryBtn=document.createElement("button");
+   retryBtn.type="button";
+   retryBtn.className="arch-act";
+   retryBtn.textContent=t("archive_retry");
+   retryBtn.onclick=()=>jobAction(job.id,"retry");
+   actions.appendChild(retryBtn);
+  }
 
   if(st==="queued"||st==="running"||st==="archiving"||st==="interrupted"){
    const cancelBtn=document.createElement("button");
@@ -2528,12 +2530,15 @@ function renderLightbox(){
  pinBtn.textContent=job.pinned?t("archive_unpin"):t("archive_pin");
  pinBtn.onclick=async()=>{await jobAction(job.id,"pin",{pinned:!job.pinned});openLightbox(job.id,Object.assign({},job,{pinned:!job.pinned}));};
  foot.appendChild(pinBtn);
- const retryBtn=document.createElement("button");
- retryBtn.type="button";
- retryBtn.className="arch-act";
- retryBtn.textContent=t("archive_retry");
- retryBtn.onclick=()=>jobAction(job.id,"retry");
- foot.appendChild(retryBtn);
+ const lbStatus=job.status||"queued";
+ if(lbStatus!=="queued"&&lbStatus!=="running"&&lbStatus!=="archiving"){
+  const retryBtn=document.createElement("button");
+  retryBtn.type="button";
+  retryBtn.className="arch-act";
+  retryBtn.textContent=t("archive_retry");
+  retryBtn.onclick=()=>jobAction(job.id,"retry");
+  foot.appendChild(retryBtn);
+ }
 }
 
 if(lightboxModal){

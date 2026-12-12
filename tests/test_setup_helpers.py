@@ -118,6 +118,17 @@ def test_smoke_prompt_unwraps_request_body():
     assert m.smoke_prompt(g) == g
 
 
+def test_fetch_only_repins_pip_packages_after_custom_nodes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(setup, "PLAN", {"workflows": [{"id": "wf"}], "models": []})
+    monkeypatch.setattr(setup, "setup_model_store", lambda plan: None)
+    monkeypatch.setattr(setup, "install_custom_nodes", lambda: calls.append("nodes"))
+    monkeypatch.setattr(setup, "install_pip_packages", lambda: calls.append("pins"))
+    monkeypatch.setattr(setup, "install_workflows", lambda update_default: None)
+    setup.fetch_only()
+    assert calls == ["nodes", "pins"]
+
+
 def test_install_pip_packages_runs_uv_and_skips_when_empty(monkeypatch):
     cmds = []
     monkeypatch.setattr(setup, "sh", lambda cmd, check=True, quiet=False, env=None: cmds.append(cmd))

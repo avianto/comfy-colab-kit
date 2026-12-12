@@ -172,7 +172,7 @@ def test_comfyui_pip_packages_validation_and_plan():
     plan = build_plan(p, Settings.from_env({"AUTH_DISABLED": "true"}))
     assert plan["comfyui"]["pip_packages"] == ["transformers==4.57.6", "huggingface-hub==0.36.2", "diffusers>=0.39,<0.40"]
 
-    for bad in ("--index-url", "pkg; rm -rf /", "https://evil.example/a.whl"):
+    for bad in ("--index-url", "pkg; rm -rf /", "https://evil.example/a.whl", "pkg=1.0", "pkg!1.0", "pkg~1.0"):
         d_bad = copy.deepcopy(raw("tiny"))
         d_bad["comfyui"]["pip_packages"] = [bad]
         with pytest.raises(jsonschema.ValidationError):

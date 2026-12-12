@@ -313,6 +313,13 @@
           "overrides": {
             "$ref": "#/$defs/overrideList"
           },
+          "bypass_nodes": {
+            "type": "array",
+            "description": "Node IDs to set to LiteGraph BYPASS mode (mode: 4) at workflow install time (e.g. optional custom-audio or incompatible platform nodes).",
+            "items": {
+              "$ref": "#/$defs/nodeRef"
+            }
+          },
           "overrides_by_gpu": {
             "type": "object",
             "description": "Per-GPU widget overrides merged over overrides once the actual GPU tier is allocated.",

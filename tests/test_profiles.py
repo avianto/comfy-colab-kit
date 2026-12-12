@@ -202,3 +202,19 @@ def test_fetch_plan_only_lists_requested_models():
     assert [w["id"] for w in plan["workflows"]] == ["akhaliq-4step"]
     with pytest.raises(ValueError):
         build_fetch_plan(p, s, ["nope"])
+
+
+def test_workflow_bypass_nodes_schema_parse_and_plan():
+    d = copy.deepcopy(raw("tiny"))
+    d["workflows"][0]["bypass_nodes"] = [755, "865"]
+    jsonschema.validate(d, SCHEMA)
+    p = parse_profile(d, ROOT)
+    assert p.workflows["examples-img2img"].bypass_nodes == (755, "865")
+    plan = build_plan(p, Settings.from_env({"AUTH_DISABLED": "true"}))
+    assert plan["workflows"][0]["bypass_nodes"] == [755, "865"]
+
+    for bad in ([True], "not-a-list"):
+        d_bad = copy.deepcopy(raw("tiny"))
+        d_bad["workflows"][0]["bypass_nodes"] = bad
+        with pytest.raises(ProfileError, match="bypass_nodes"):
+            parse_profile(d_bad, ROOT)

@@ -106,10 +106,12 @@ listed by Colab, so checking the VM alone would leave the session `ready` with j
 While `ready`, the gate probes ComfyUI's `/system_stats` every 30 seconds (`Session.backend_probe_failed`):
 1. After **3** failed probes in a row, it checks whether the Colab VM still exists. If the VM is gone,
    the session goes to `sleeping`.
-2. After **4** failed probes (about 2 minutes) with the VM still up, the session goes to `failed` with
-   the reason *"ComfyUI stopped answering … it likely crashed (e.g. out of memory)"*.
-3. Leaving `ready` marks running jobs `interrupted`, and the `failed` auto-stop rule releases the VM on
-   the next tick. Interrupted jobs are retried on the next wake, up to their `max_retries`.
+2. After **4** failed probes (about 2 minutes) with Colab confirming the VM is still up, the session
+   goes to `failed` with the reason *"ComfyUI stopped answering … it likely crashed (e.g. out of
+   memory)"*. If the Colab check itself fails (for example the gate host lost its network), the
+   session stays `ready` and the check repeats on the next failed probe.
+3. Leaving `ready` marks running jobs `interrupted`, and the `failed` auto-stop rule releases the VM in
+   the same loop pass. Interrupted jobs are retried on the next wake, up to their `max_retries`.
 
 A tunnel outage longer than about 2 minutes trips the same path; ComfyUI is unreachable then as well.
 

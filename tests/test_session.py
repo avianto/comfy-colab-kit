@@ -333,6 +333,21 @@ async def test_dead_comfyui_on_live_vm_fails_session_and_auto_stops(tmp_path):
     assert s.machine.state == State.SLEEPING and "stop" in colab.calls
 
 
+async def test_probe_failures_with_colab_unreachable_stay_ready(tmp_path):
+    colab = FakeColab()
+    s = make(tmp_path, colab)
+    await s.wake(None)
+    await wait_for(lambda: s.machine.state == State.READY)
+    async def unreachable():
+        raise ColabError("colab sessions failed: network unreachable")
+    colab.sessions = unreachable
+    for failures in (3, 4, 5):
+        await s.backend_probe_failed(failures)
+    assert s.machine.state == State.READY
+    decision = await s.tick()
+    assert not decision.stop and "stop" not in colab.calls
+
+
 async def test_probe_failures_with_vm_gone_go_to_sleep(tmp_path):
     colab = FakeColab()
     s = make(tmp_path, colab)

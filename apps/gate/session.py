@@ -249,21 +249,25 @@ class Session:
             except Exception as e:
                 log.warning("failed to restore logs from %s: %s", self.log_file, e)
 
-    async def reconcile(self) -> None:
-        """After restart: if we think a VM exists, check Colab still has it."""
+    async def reconcile(self) -> bool:
+        """After restart: if we think a VM exists, check Colab still has it.
+
+        Returns True only when Colab confirmed the VM is listed.
+        """
         if not self.machine.is_billing:
-            return
+            return False
         try:
             names = await self.colab.sessions()
         except ColabError as e:
             log.warning("reconcile failed: %s", e)
-            return
+            return False
         if self.settings.colab_session_name not in names:
             if self.boot_task_running():
                 # a VM that is still being allocated is not listed yet -- do not kill the boot
-                return
+                return False
             async with self.lock:
                 self._force(State.SLEEPING, "VM gone (released outside the gate)")
+            return False
         else:
             if not self.active_accelerator:
                 detected, detected_hm = await self._detect_session_specs(self.settings.colab_session_name)
@@ -278,6 +282,7 @@ class Session:
             if self.machine.is_booting:
                 # setup output stream is lost on restart; the VM keeps booting, readiness is probed via the tunnel
                 self.bus.publish("log", "gate restarted during boot; re-attaching and probing backend")
+            return True
 
     async def backend_probe_failed(self, consecutive_failures: int) -> None:
         """Called by the background loop for every failed backend probe while READY (one probe per ~30 s).
@@ -288,8 +293,9 @@ class Session:
         if consecutive_failures < RECONCILE_AFTER_PROBE_FAILURES:
             return
         log.warning("backend probe failed %d times; reconciling with colab", consecutive_failures)
-        await self.reconcile()
-        if consecutive_failures < BACKEND_DEAD_AFTER_PROBE_FAILURES:
+        vm_confirmed_up = await self.reconcile()
+        # an unreachable Colab (e.g. the gate host lost its network) is not proof the VM is up
+        if not vm_confirmed_up or consecutive_failures < BACKEND_DEAD_AFTER_PROBE_FAILURES:
             return
         async with self.lock:
             if self.machine.state != State.READY:

@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import os
 import tarfile
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -433,3 +434,25 @@ def test_minimax_h3_video_per_gpu_vae_and_megapixels():
     assert plan_l4["model_aliases"]["minimax_h3_video_vae_fp16.safetensors"] == "minimax_h3_video_vae_int8_convrot.safetensors"
     for wid in ("h3-r2v", "h3-i2v", "h3-extend", "h3-extender-latent", "h3-controlnet"):
         assert _wf_mp(plan_l4, wid) == 0.4
+
+
+async def test_cancelled_colab_call_kills_subprocess(tmp_path):
+    pid_file = tmp_path / "pid"
+    fake_colab = tmp_path / "colab"
+    fake_colab.write_text(f"#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n")
+    fake_colab.chmod(0o755)
+    task = asyncio.create_task(ColabCLI(binary=str(fake_colab)).new("comfy", "L4", timeout=60))
+    await wait_for(pid_file.exists)
+    pid = int(pid_file.read_text())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    def is_gone():
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    await wait_for(is_gone, timeout=5.0)

@@ -153,6 +153,11 @@ class GateDB:
                         PRIMARY KEY (job_id, asset_id, role, idx)
                     );
                     CREATE INDEX IF NOT EXISTS idx_job_assets_asset_id ON job_assets(asset_id);
+
+                    CREATE TABLE IF NOT EXISTS deleted_prompts (
+                        prompt_id TEXT PRIMARY KEY,
+                        deleted_at REAL NOT NULL
+                    );
                 """)
                 try:
                     conn.execute("ALTER TABLE agent_tokens ADD COLUMN token_plain TEXT;")
@@ -872,11 +877,36 @@ class GateDB:
                 return None
         return self.get_job(job_id, include_prompt=True)
 
+    def is_prompt_deleted(self, prompt_id: str) -> bool:
+        pid = (prompt_id or "").strip()
+        if not pid:
+            return False
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM deleted_prompts WHERE prompt_id = ? LIMIT 1",
+                (pid,),
+            ).fetchone()
+            return row is not None
+
     def delete_job(self, job_id: str, delete_unshared_outputs: bool = False) -> dict[str, Any] | None:
         with self._get_conn() as conn:
-            exists = conn.execute("SELECT id FROM jobs WHERE id = ?", (job_id,)).fetchone()
-            if not exists:
+            row = conn.execute(
+                "SELECT id, client_prompt_id, comfy_prompt_id, profile_id, created_at, finished_at FROM jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if not row:
                 return None
+            prompt_ids: list[str] = []
+            for raw_pid in (row["comfy_prompt_id"], row["client_prompt_id"]):
+                pid = str(raw_pid or "").strip()
+                if pid and pid not in prompt_ids:
+                    prompt_ids.append(pid)
+            now = time.time()
+            for pid in prompt_ids:
+                conn.execute(
+                    "INSERT OR REPLACE INTO deleted_prompts (prompt_id, deleted_at) VALUES (?, ?)",
+                    (pid, now),
+                )
             unshared: list[dict[str, Any]] = []
             if delete_unshared_outputs:
                 linked = conn.execute(
@@ -897,7 +927,15 @@ class GateDB:
             else:
                 conn.execute("DELETE FROM job_assets WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-            return {"deleted": True, "id": job_id, "unshared_assets": unshared}
+            return {
+                "deleted": True,
+                "id": job_id,
+                "unshared_assets": unshared,
+                "prompt_ids": prompt_ids,
+                "profile_id": str(row["profile_id"] or ""),
+                "created_at": row["created_at"],
+                "finished_at": row["finished_at"],
+            }
 
     def list_pinned_storage_keys(self) -> set[str]:
         with self._get_conn() as conn:

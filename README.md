@@ -159,7 +159,7 @@ docker run --rm -it -v $(pwd)/data:/data -e HOME=/data/home ghcr.io/firetable/co
 
 # 2. Start the gateway locally
 docker compose -f deploy/docker-compose.local.yml up -d
-# (Or run natively: pip install -e ".[dev]" && python3 -m gate)
+# (Or run natively: pip install -e ".[dev]" && scripts/run-local.sh)
 
 # 3. Open http://localhost:8080 in your browser!
 ```

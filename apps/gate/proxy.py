@@ -152,10 +152,19 @@ class Proxy:
                 return web.Response(status=r.status, text=html, content_type="text/html", headers={
                     k: v for k, v in headers.items() if k.lower() not in ("content-type",)})
             resp = web.StreamResponse(status=r.status, headers=headers)
-            await resp.prepare(req)
+            try:
+                await resp.prepare(req)
+            except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+                return resp
             async for chunk in r.content.iter_chunked(64 * 1024):
-                await resp.write(chunk)
-            await resp.write_eof()
+                try:
+                    await resp.write(chunk)
+                except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+                    return resp
+            try:
+                await resp.write_eof()
+            except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+                pass
             return resp
 
     async def _ws(self, req: web.Request) -> web.WebSocketResponse:

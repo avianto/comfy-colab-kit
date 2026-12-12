@@ -70,8 +70,8 @@ colab sessions
 # Start with Docker Compose (Recommended)
 docker compose -f deploy/docker-compose.local.yml up -d
 
-# OR run directly in Python
-python3 -m gate
+# OR run directly in Python: loads .env, prefers .venv/bin/python
+scripts/run-local.sh
 ```
 
 ### 5. Open Your Browser

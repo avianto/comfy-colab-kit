@@ -28,6 +28,33 @@ log = logging.getLogger("gate.gdrive")
 
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 DEFAULT_API_BASE = "https://www.googleapis.com/drive/v3"
+
+
+class _GDriveByteStream:
+    """Async byte iterator that always releases the underlying response on aclose()."""
+
+    def __init__(self, response: aiohttp.ClientResponse) -> None:
+        self._response = response
+        self._iter = response.content.iter_chunked(65536)
+        self._closed = False
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        try:
+            while True:
+                chunk = await self._iter.__anext__()
+                if chunk:
+                    return chunk
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._response.release()
 DEFAULT_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 RESUMABLE_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB (16 * 256 KiB, Drive API compliant)
@@ -336,6 +363,25 @@ class GoogleDriveStore:
             parent_id = fid
         item = await self._find_item(parent_id, parts[-1], folder_only=False)
         return str(item["id"]) if item else ""
+
+    async def _resolve_folder_id(self, parts: list[str]) -> tuple[str, str]:
+        """Walk Drive folders for parts without creating missing folders."""
+        if not parts:
+            return "", ""
+        parent_id = await self._ensure_root_folder()
+        for idx, folder in enumerate(parts):
+            key = (parent_id, folder)
+            fid = self._folder_cache.get(key)
+            if not fid:
+                found = await self._find_item(parent_id, folder, folder_only=True)
+                if not found:
+                    return "", ""
+                fid = str(found["id"])
+                self._folder_cache[key] = fid
+            if idx == len(parts) - 1:
+                return parent_id, fid
+            parent_id = fid
+        return "", ""
 
     @staticmethod
     def _build_multipart_body(
@@ -709,15 +755,7 @@ class GoogleDriveStore:
             if "Content-Range" in resp.headers:
                 out_headers["Content-Range"] = resp.headers["Content-Range"]
 
-            async def _stream_body(response: aiohttp.ClientResponse = resp) -> AsyncIterator[bytes]:
-                try:
-                    async for chunk in response.content.iter_chunked(65536):
-                        if chunk:
-                            yield chunk
-                finally:
-                    await response.release()
-
-            return resp.status, out_headers, _stream_body()
+            return resp.status, out_headers, _GDriveByteStream(resp)
 
         raise GDriveError("Drive media stream exhausted retries")
 
@@ -743,6 +781,59 @@ class GoogleDriveStore:
             except ValueError:
                 pass
         return deleted_remote
+
+    async def delete_job_dir(self, job_prefix: str) -> bool:
+        """Delete job.json and the job folder from Drive if now empty."""
+        parts = [p for p in job_prefix.strip("/").split("/") if p]
+        removed = False
+        if len(parts) >= 2 and parts[0] == "archive":
+            parent_id, folder_id = await self._resolve_folder_id(parts)
+            if folder_id:
+                cfg = self._load_oauth()
+                manifest = await self._find_item(folder_id, "job.json", folder_only=False)
+                if manifest:
+                    status, _hdrs, _body = await self._request(
+                        "DELETE",
+                        f"{cfg['api_base']}/files/{urllib.parse.quote(str(manifest['id']), safe='')}",
+                        allow_404=True,
+                    )
+                    if status != 404:
+                        removed = True
+                _status, _hdrs, body = await self._request(
+                    "GET",
+                    f"{cfg['api_base']}/files",
+                    params={
+                        "q": f"'{_escape_q(folder_id)}' in parents and trashed = false",
+                        "fields": "files(id)",
+                        "pageSize": "1",
+                    },
+                )
+                remaining = json.loads(body.decode("utf-8")).get("files") or []
+                if not remaining:
+                    status, _hdrs, _body = await self._request(
+                        "DELETE",
+                        f"{cfg['api_base']}/files/{urllib.parse.quote(folder_id, safe='')}",
+                        allow_404=True,
+                    )
+                    self._folder_cache.pop((parent_id, parts[-1]), None)
+                    if status != 404:
+                        removed = True
+        if job_prefix:
+            cached_dir = (self.cache_dir / job_prefix.lstrip("/")).resolve()
+            try:
+                cached_dir.relative_to(self.cache_dir.resolve())
+                if cached_dir.is_dir():
+                    manifest_file = cached_dir / "job.json"
+                    if manifest_file.is_file():
+                        manifest_file.unlink(missing_ok=True)
+                        removed = True
+                    try:
+                        cached_dir.rmdir()
+                    except OSError:
+                        pass
+            except ValueError:
+                pass
+        return removed
 
     async def backup_db(self, db_snapshot_path: Path, meta: dict) -> bool:
         try:

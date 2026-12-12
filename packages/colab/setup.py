@@ -1395,6 +1395,7 @@ def fetch_only():
         if store and not os.path.islink(f"{COMFY}/models"):
             point_models_to(store)
         install_custom_nodes()
+        install_pip_packages()  # re-pin after on-demand node requirements
         install_workflows(update_default=False)
         dl = Downloads(PLAN["models"], PLAN.get("download_concurrency", 8))
         dl.start()

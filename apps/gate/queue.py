@@ -794,7 +794,8 @@ class JobManager:
         job = self.db.get_job(job_id, include_prompt=False)
         if not job:
             return "not_found"
-        if job["status"] in ("running", "archiving"):
+        # a canceled job stays the active one until _execute_job finishes archiving it
+        if job["status"] in ("running", "archiving") or job_id == self._active_job_id:
             return "active"
         res = self.db.delete_job(job_id, delete_unshared_outputs=delete_files)
         if not res:

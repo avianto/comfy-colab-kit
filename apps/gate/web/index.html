@@ -2020,6 +2020,9 @@ function connect(){
   api("/_gate/status?cid="+encodeURIComponent(cid)).then(fresh=>{S=Object.assign({},S||{},fresh);render()}).catch(()=>{});
   let ev=null;
   try{ev=JSON.parse(e.data);}catch(_){}
+  if(ev&&ev.event==="deleted"&&ev.id&&lightboxModal&&lightboxModal.open&&archiveState.lbJob&&archiveState.lbJob.id===ev.id){
+   lightboxModal.close();
+  }
   if(ev&&ev.event==="deleted"&&ev.id&&archiveModal&&archiveModal.open){
    archiveState.jobs=archiveState.jobs.filter(j=>j.id!==ev.id);
    removeArchiveCardDom(ev.id);
@@ -2413,15 +2416,13 @@ async function deleteJobItem(jobId){
  if(lightboxModal&&lightboxModal.open&&archiveState.lbJob&&archiveState.lbJob.id===jobId){
   lightboxModal.close();
  }
- const prevJobs=archiveState.jobs.slice();
  archiveState.jobs=archiveState.jobs.filter(j=>j.id!==jobId);
  removeArchiveCardDom(jobId);
  try{
   await api(`/_gate/jobs/${encodeURIComponent(jobId)}?delete_files=1`,{method:"DELETE"});
   await Promise.all([loadArchiveProfiles(),loadArchiveStorage()]);
  }catch(e){
-  archiveState.jobs=prevJobs;
-  renderArchiveGrid();
+  loadArchiveJobs();
   showToast(e.message);
  }
 }

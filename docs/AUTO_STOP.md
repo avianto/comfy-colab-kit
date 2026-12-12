@@ -97,6 +97,26 @@ and a separate process keeps the cost guard alive after that.
 
 ---
 
+## 🛡️ Fail-Safe 3: ComfyUI Crash While Ready
+
+The watchdog only catches a lost *gate*. ComfyUI itself can die while the VM stays up, for example when
+the kernel kills it for running out of memory. The tunnel then answers with `502` and the VM is still
+listed by Colab, so checking the VM alone would leave the session `ready` with jobs stuck in `running`.
+
+While `ready`, the gate probes ComfyUI's `/system_stats` every 30 seconds (`Session.backend_probe_failed`):
+1. After **3** failed probes in a row, it checks whether the Colab VM still exists. If the VM is gone,
+   the session goes to `sleeping`.
+2. After **4** failed probes (about 2 minutes) with Colab confirming the VM is still up, the session
+   goes to `failed` with the reason *"ComfyUI stopped answering … it likely crashed (e.g. out of
+   memory)"*. If the Colab check itself fails (for example the gate host lost its network), the
+   session stays `ready` and the check repeats on the next failed probe.
+3. Leaving `ready` marks running jobs `interrupted`, and the `failed` auto-stop rule releases the VM in
+   the same loop pass. Interrupted jobs are retried on the next wake, up to their `max_retries`.
+
+A tunnel outage longer than about 2 minutes trips the same path; ComfyUI is unreachable then as well.
+
+---
+
 ## 📊 Local Compute Unit (CU) Ledger
 
 Compute units accrue continuously whenever the session is in a billing state (`allocating`, `installing`, `downloading`, `booting`, `smoke_testing`, `ready`, `switching`, `failed`).

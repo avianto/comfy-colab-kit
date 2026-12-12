@@ -109,7 +109,8 @@ While `ready`, the gate probes ComfyUI's `/system_stats` every 30 seconds (`Sess
 2. After **4** failed probes (about 2 minutes) with Colab confirming the VM is still up, the session
    goes to `failed` with the reason *"ComfyUI stopped answering … it likely crashed (e.g. out of
    memory)"*. If the Colab check itself fails (for example the gate host lost its network), the
-   session stays `ready` and the check repeats on the next failed probe.
+   session stays `ready` and the failure count drops back to 2, so after the network returns the session
+   fails only after two more failed probes, each with Colab confirming the VM.
 3. Leaving `ready` marks running jobs `interrupted`, and the `failed` auto-stop rule releases the VM in
    the same loop pass. Interrupted jobs are retried on the next wake, up to their `max_retries`.
 

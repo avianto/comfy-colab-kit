@@ -284,26 +284,28 @@ class Session:
                 self.bus.publish("log", "gate restarted during boot; re-attaching and probing backend")
             return True
 
-    async def backend_probe_failed(self, consecutive_failures: int) -> None:
+    async def backend_probe_failed(self, consecutive_failures: int) -> bool:
         """Called by the background loop for every failed backend probe while READY (one probe per ~30 s).
 
         A ComfyUI process that died on a live VM (e.g. killed for running out of memory) never makes the
         VM disappear, so reconcile alone would stay READY forever with jobs stuck in `running`.
+        Returns True only when Colab confirmed the VM is up.
         """
         if consecutive_failures < RECONCILE_AFTER_PROBE_FAILURES:
-            return
+            return False
         log.warning("backend probe failed %d times; reconciling with colab", consecutive_failures)
         vm_confirmed_up = await self.reconcile()
         # an unreachable Colab (e.g. the gate host lost its network) is not proof the VM is up
         if not vm_confirmed_up or consecutive_failures < BACKEND_DEAD_AFTER_PROBE_FAILURES:
-            return
+            return vm_confirmed_up
         async with self.lock:
             if self.machine.state != State.READY:
-                return
+                return True
             reason = (f"ComfyUI stopped answering ({consecutive_failures} failed probes) while the VM is up; "
                       "it likely crashed (e.g. out of memory)")
             self.bus.publish("log", reason)
             self.machine.to(State.FAILED, reason)
+            return True
 
     def _force(self, st: State, reason: str) -> None:
         m = self.machine

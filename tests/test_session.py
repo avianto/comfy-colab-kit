@@ -323,10 +323,11 @@ async def test_dead_comfyui_on_live_vm_fails_session_and_auto_stops(tmp_path):
     s = make(tmp_path, colab)
     await s.wake(None)
     await wait_for(lambda: s.machine.state == State.READY)
-    for failures in (1, 2, 3):
-        await s.backend_probe_failed(failures)
+    for failures in (1, 2):
+        assert await s.backend_probe_failed(failures) is False
+    assert await s.backend_probe_failed(3) is True
     assert s.machine.state == State.READY and "sessions" in colab.calls
-    await s.backend_probe_failed(4)
+    assert await s.backend_probe_failed(4) is True
     assert s.machine.state == State.FAILED and "out of memory" in s.machine.reason
     decision = await s.tick()
     assert decision.stop and decision.reason == "failed"
@@ -342,7 +343,7 @@ async def test_probe_failures_with_colab_unreachable_stay_ready(tmp_path):
         raise ColabError("colab sessions failed: network unreachable")
     colab.sessions = unreachable
     for failures in (3, 4, 5):
-        await s.backend_probe_failed(failures)
+        assert await s.backend_probe_failed(failures) is False
     assert s.machine.state == State.READY
     decision = await s.tick()
     assert not decision.stop and "stop" not in colab.calls

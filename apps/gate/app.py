@@ -31,7 +31,7 @@ from .device_auth import (
 from .profiles import Profile, load_all
 from .proxy import Proxy
 from .queue import JobManager
-from .session import REPO_ROOT, Session
+from .session import RECONCILE_AFTER_PROBE_FAILURES, REPO_ROOT, Session
 from .state import State
 from .storage import ArchiveStore, build_store, parse_range_header
 
@@ -1161,7 +1161,9 @@ async def background(app: web.Application) -> None:
                 probe_ok = await proxy.probe()
                 if not probe_ok:
                     consecutive_probe_failures += 1
-                    await s.backend_probe_failed(consecutive_probe_failures)
+                    if not await s.backend_probe_failed(consecutive_probe_failures):
+                        # failures while Colab is unreachable prove nothing: a crash needs fresh ones once it answers
+                        consecutive_probe_failures = min(consecutive_probe_failures, RECONCILE_AFTER_PROBE_FAILURES - 1)
                 else:
                     consecutive_probe_failures = 0
                     try:

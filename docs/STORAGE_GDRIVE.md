@@ -100,7 +100,7 @@ All routes require standard Gate authentication (Cloudflare Access JWT or Agent 
 | `POST /_gate/jobs/{job_id}/retry` | Re-queue a failed, canceled, interrupted, or completed job. |
 | `POST /_gate/jobs/{job_id}/cancel` | Cancel a queued/interrupted job or interrupt a running job. |
 | `POST /_gate/jobs/{job_id}/pin` | Pin or unpin a job (`{"pinned": true \| false}`). |
-| `DELETE /_gate/jobs/{job_id}` | Delete job record (`?delete_files=1` also deletes unshared output blobs). |
+| `DELETE /_gate/jobs/{job_id}` | Delete job record (`?delete_files=1` also deletes unshared output blobs). Returns `409` while the job is running or archiving. |
 | `GET /_gate/archive/assets/{asset_id}` | Stream archived output (supports HTTP `Range` `206` seeking and `?download=1`). |
 | `GET /_gate/archive/thumbs/{asset_id}` | Serve cached local thumbnail image for a job output asset. |
 

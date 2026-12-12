@@ -789,10 +789,16 @@ class JobManager:
             except Exception as exc:  # noqa: BLE001
                 log.debug("backend /history delete skipped: %s", exc)
 
-    async def delete_job(self, job_id: str, delete_files: bool = False) -> bool:
+    async def delete_job(self, job_id: str, delete_files: bool = False) -> str:
+        """Returns "deleted", "not_found", or "active" (running/archiving jobs must be canceled first)."""
+        job = self.db.get_job(job_id, include_prompt=False)
+        if not job:
+            return "not_found"
+        if job["status"] in ("running", "archiving"):
+            return "active"
         res = self.db.delete_job(job_id, delete_unshared_outputs=delete_files)
         if not res:
-            return False
+            return "not_found"
         unshared = list(res.get("unshared_assets") or [])
         prompt_ids = list(res.get("prompt_ids") or [])
         job_prefixes: list[str] = []
@@ -813,7 +819,8 @@ class JobManager:
                         job_prefixes.append(parent)
             prof_seg = _safe_segment(str(res.get("profile_id") or ""), "default")
             job_seg = _safe_segment(job_id, "job")
-            for ts in (res.get("finished_at"), res.get("created_at")):
+            # _archive_outputs names the month folder after started_at
+            for ts in (res.get("started_at"), res.get("finished_at"), res.get("created_at")):
                 if ts is not None:
                     ym = datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m")
                     prefix = f"archive/{prof_seg}/{ym}/{job_seg}"
@@ -832,7 +839,7 @@ class JobManager:
             )
             self._cleanup_tasks.add(task)
             task.add_done_callback(self._cleanup_tasks.discard)
-        return True
+        return "deleted"
 
     # ── Serial 1-in-flight Dispatcher Loop ────────────────────────────────────
     def stop(self) -> None:
@@ -1350,7 +1357,8 @@ class JobManager:
                     await self._archive_outputs(job, item, now)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("failed archiving untracked history item %s: %s", pid, exc)
-                    self.db.delete_job(job["id"], delete_unshared_outputs=True)
+                    # no tombstone: the next sync must retry this prompt
+                    self.db.delete_job(job["id"], delete_unshared_outputs=True, record_tombstone=False)
                     continue
 
                 updated = self.db.update_job_status(

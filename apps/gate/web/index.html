@@ -2324,12 +2324,14 @@ function renderArchiveGrid(){
    actions.appendChild(cancelBtn);
   }
 
-  const delBtn=document.createElement("button");
-  delBtn.type="button";
-  delBtn.className="arch-act danger";
-  delBtn.textContent=t("archive_delete");
-  delBtn.onclick=()=>deleteJobItem(job.id);
-  actions.appendChild(delBtn);
+  if(st!=="running"&&st!=="archiving"){
+   const delBtn=document.createElement("button");
+   delBtn.type="button";
+   delBtn.className="arch-act danger";
+   delBtn.textContent=t("archive_delete");
+   delBtn.onclick=()=>deleteJobItem(job.id);
+   actions.appendChild(delBtn);
+  }
 
   body.appendChild(actions);
   cardEl.appendChild(body);

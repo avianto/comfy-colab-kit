@@ -311,6 +311,19 @@ async def test_delete_refuses_running_and_archiving_jobs(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
+async def test_delete_refuses_canceled_job_still_being_archived(tmp_path: Path) -> None:
+    jm = _local_job_manager(tmp_path)
+    job = jm.db.create_job(client_prompt_id=str(uuid.uuid4()), profile_id="tiny",
+                           prompt_json={}, status="archiving")
+    jm._active_job_id = job["id"]
+    _job, code = await jm.cancel_job(job["id"])
+    assert code == "" and jm.db.get_job(job["id"], include_prompt=False)["status"] == "canceled"
+    assert await jm.delete_job(job["id"]) == "active"
+    jm._active_job_id = None
+    assert await jm.delete_job(job["id"]) == "deleted"
+
+
+@pytest.mark.asyncio
 async def test_delete_removes_manifest_in_started_at_month(tmp_path: Path) -> None:
     jm = _local_job_manager(tmp_path)
     november_end, december_start = 1764547140.0, 1764547260.0

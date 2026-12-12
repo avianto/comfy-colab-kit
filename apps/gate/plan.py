@@ -46,6 +46,7 @@ def build_plan(profile: Profile, settings: Settings, workflow_ids: list[str] | N
             "settings": profile.comfyui_settings,
             "env": profile.comfyui_env,
             "extra_model_paths": profile.extra_model_paths,
+            "pip_packages": list(profile.comfyui_pip_packages),
         },
         "models": [
             {"id": m.id, "dest": m.dest, "url": hf_to_https(m.url), "sha256": m.sha256,

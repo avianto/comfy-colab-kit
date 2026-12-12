@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import struct
@@ -1241,6 +1242,17 @@ def install_custom_nodes():
             sh(f"uv pip install --system -q -r {dst}/requirements.txt || pip install -q -r {dst}/requirements.txt", check=False)
 
 
+def install_pip_packages(pkgs=None):
+    pkgs = list((PLAN.get("comfyui") or {}).get("pip_packages") or []) if pkgs is None else list(pkgs)
+    if not pkgs:
+        return
+    quoted = " ".join(shlex.quote(p) for p in pkgs)
+    if PLAN.get("pip_installer", "uv") == "uv":
+        sh(f"uv pip install --system -q {quoted} || pip install -q {quoted}")
+    else:
+        sh(f"pip install -q {quoted}")
+
+
 def start_tunnel():
     tok = os.environ.get("CF_TUNNEL_TOKEN", "").strip()
     sh("pkill -f 'cloudflared tunnel' || true", check=False, quiet=True)
@@ -1460,6 +1472,7 @@ def main():
               if PLAN.get("pip_installer", "uv") == "uv" else "(")
            + f"pip install -q -r /tmp/req.txt {repr(frontend) if frontend else ''})")
         install_custom_nodes()
+        install_pip_packages()
         dl.sync_links()
 
     with Stage("install_workflows"):

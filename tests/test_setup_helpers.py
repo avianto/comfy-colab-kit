@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import shlex
 import struct
 import zlib
 from pathlib import Path
@@ -201,6 +202,11 @@ def test_non_hf_download_sends_user_agent(tmp_path, monkeypatch):
 
     assert len(cmds) == 1
     assert "--user-agent='comfy-colab-kit'" in cmds[0]
+
+    hostile_url = "https://example.com/a';touch /tmp/pwned;'.safetensors"
+    m3 = {"id": "hostile", "dest": "loras/test3.safetensors", "url": hostile_url, "size_gb": 0.000001, "core": True}
+    setup.Downloads([m3], 1, busy=lambda: False)._one(m3)
+    assert shlex.split(cmds[1])[-1] == hostile_url
 
 
 def test_civitai_download_sends_token_without_aria2c(tmp_path, monkeypatch):

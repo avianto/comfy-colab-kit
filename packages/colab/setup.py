@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import struct
@@ -586,7 +587,7 @@ class Downloads:
             else:
                 civitai_token = os.environ.get("CIVITAI_TOKEN") if CIVITAI_RE.match(m["url"]) else None
                 # authenticated Civitai skips aria2c: it would forward the token across redirects or need it in argv
-                rc = sh(f"aria2c -q -x16 -s16 -k1M --user-agent='comfy-colab-kit' -d '{os.path.dirname(target)}' -o '{os.path.basename(target)}' '{m['url']}'",
+                rc = sh(f"aria2c -q -x16 -s16 -k1M --user-agent='comfy-colab-kit' -d {shlex.quote(os.path.dirname(target))} -o {shlex.quote(os.path.basename(target))} {shlex.quote(m['url'])}",
                         check=False, quiet=True) if shutil.which("aria2c") and not civitai_token else 1
                 if rc:
                     req = urllib.request.Request(m["url"], headers={"User-Agent": "comfy-colab-kit"})

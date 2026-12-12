@@ -18,7 +18,8 @@ FORBIDDEN_KEY = re.compile(r"(token|secret|password|passwd|api[_-]?key|authoriza
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 URL_RE = re.compile(r"^(https://[^\s?#]+|hf://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9_.-]+)?/[^\s?#]+)$")
 MODEL_DIRS = {"checkpoints", "diffusion_models", "text_encoders", "clip", "vae", "loras", "upscale_models",
-              "latent_upscale_models", "controlnet", "embeddings", "clip_vision", "unet", "rapid_moss", "model_patches"}
+              "latent_upscale_models", "controlnet", "embeddings", "clip_vision", "unet", "rapid_moss",
+              "model_patches", "gguf", "frame_interpolation"}
 
 
 #: flags the kit sets itself (the tunnel and gate depend on them)

@@ -203,7 +203,7 @@
           },
           "dest": {
             "type": "string",
-            "pattern": "^(checkpoints|diffusion_models|text_encoders|clip|vae|loras|upscale_models|latent_upscale_models|controlnet|embeddings|clip_vision|unet|rapid_moss|model_patches)/[^.][^\\s]*$"
+            "pattern": "^(checkpoints|diffusion_models|text_encoders|clip|vae|loras|upscale_models|latent_upscale_models|controlnet|embeddings|clip_vision|unet|rapid_moss|model_patches|gguf|frame_interpolation)/[^.][^\\s]*$"
           },
           "url": {
             "$ref": "#/$defs/url"

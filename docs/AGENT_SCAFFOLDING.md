@@ -38,6 +38,7 @@ When an AI agent executes the prompt above, it must follow this 6-step pipeline:
 1. **Inspect the Upstream Workflow Graph**:
    - Download the upstream workflow JSON and inspect its loader nodes (`UNETLoader`, `CheckpointLoaderSimple`, `CLIPLoader`, `VAELoader`, `LoraLoader`, etc.) and any non-core node `type` names.
    - Identify required custom node repositories and pin them under `custom_nodes:` with `id`, `url`, and `license`.
+   - If a pack installs its binary dependencies through `install.py` instead of `requirements.txt` (for example a prebuilt `llama-cpp-python` wheel), review that script and set `install_script: true` on the node. The kit then runs it once after cloning, the way ComfyUI-Manager does. Leave it off otherwise.
 2. **Declare Models & Core Tiering**:
    - Map every weight file to a valid ComfyUI subdirectory (`checkpoints/`, `diffusion_models/`, `text_encoders/`, `clip/`, `vae/`, `loras/`, `controlnet/`, `upscale_models/`, `latent_upscale_models/`, `clip_vision/`, `unet/`, `embeddings/`, `model_patches/`, `gguf/`, `frame_interpolation/`).
    - Mark the default workflow's models with `core: true` so they stream at T0 before ComfyUI finishes booting. Leave secondary workflows as on-demand (`optional: true` or fetched via `POST /_gate/fetch`) so cold starts stay around **~90 s (~1.5 min)**.

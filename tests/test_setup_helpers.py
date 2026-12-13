@@ -536,3 +536,23 @@ def test_prepare_workflow_bypasses_declared_nodes():
     assert g["nodes"][0]["mode"] == 4
     with pytest.raises(RuntimeError, match="bypass_nodes target"):
         setup.prepare_workflow({**wf, "bypass_nodes": [999]}, json.dumps(GRAPH).encode(), "app")
+
+
+def test_install_custom_nodes_runs_install_py_only_when_opted_in(monkeypatch, tmp_path):
+    cmds = []
+
+    def fake_sh(cmd, check=True, quiet=False, env=None):
+        cmds.append(cmd)
+        if cmd.startswith("git clone"):
+            dst = Path(cmd.split()[4])
+            dst.mkdir(parents=True)
+            (dst / "install.py").write_text("")
+
+    monkeypatch.setattr(setup, "COMFY", str(tmp_path))
+    monkeypatch.setattr(setup, "sh", fake_sh)
+    monkeypatch.setattr(setup, "PLAN", {"custom_nodes": [
+        {"id": "opted-in", "url": "https://github.com/a/opted-in", "install_script": True},
+        {"id": "plain", "url": "https://github.com/a/plain"},
+    ]})
+    setup.install_custom_nodes()
+    assert [c for c in cmds if "install.py" in c] == [f"cd {tmp_path}/custom_nodes/opted-in && python install.py"]

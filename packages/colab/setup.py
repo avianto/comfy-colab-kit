@@ -1258,6 +1258,8 @@ def install_custom_nodes():
                 shutil.rmtree(inner)
         if os.path.exists(f"{dst}/requirements.txt"):
             sh(f"uv pip install --system -q -r {dst}/requirements.txt || pip install -q -r {dst}/requirements.txt", check=False)
+        if n.get("install_script") and os.path.exists(f"{dst}/install.py"):
+            sh(f"cd {dst} && python install.py", check=False)
 
 
 def install_pip_packages(pkgs=None):

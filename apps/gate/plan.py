@@ -55,7 +55,7 @@ def build_plan(profile: Profile, settings: Settings, workflow_ids: list[str] | N
         ],
         "custom_nodes": [
             {"id": n, "url": profile.custom_nodes[n].url, "ref": profile.custom_nodes[n].ref,
-             "subdir": profile.custom_nodes[n].subdir}
+             "subdir": profile.custom_nodes[n].subdir, "install_script": profile.custom_nodes[n].install_script}
             for n in node_ids
         ],
         "workflows": [

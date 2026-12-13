@@ -49,6 +49,7 @@ class CustomNode:
     ref: str | None = None
     subdir: str | None = None
     license: str = ""
+    install_script: bool = False
 
 
 @dataclass(frozen=True)
@@ -259,7 +260,11 @@ def parse_profile(data: dict, path: Path) -> Profile:
     for i, n in enumerate(data.get("custom_nodes") or []):
         ctx = f"{pid}.custom_nodes[{i}]"
         nid = _req(n, "id", ctx)
-        nodes[nid] = CustomNode(nid, _url(_req(n, "url", ctx), ctx), n.get("ref"), n.get("subdir"), str(n.get("license", "")))
+        install_script = n.get("install_script", False)
+        if not isinstance(install_script, bool):
+            raise ProfileError(f"{ctx}.install_script must be a boolean")
+        nodes[nid] = CustomNode(nid, _url(_req(n, "url", ctx), ctx), n.get("ref"), n.get("subdir"), str(n.get("license", "")),
+                                install_script)
     workflows: dict[str, Workflow] = {}
     path = Path(path)
     for i, w in enumerate(data.get("workflows") or []):

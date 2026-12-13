@@ -372,3 +372,23 @@ def test_prepare_extender_latent_workflow(monkeypatch):
     assert by_id[3]["widgets_values"][0] == "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors"
     assert by_id[13]["mode"] == 4
     assert all("widgets" not in n for n in g["nodes"])
+
+
+def test_install_custom_nodes_runs_install_py_only_when_opted_in(monkeypatch, tmp_path):
+    cmds = []
+
+    def fake_sh(cmd, check=True, quiet=False, env=None):
+        cmds.append(cmd)
+        if cmd.startswith("git clone"):
+            dst = Path(cmd.split()[4])
+            dst.mkdir(parents=True)
+            (dst / "install.py").write_text("")
+
+    monkeypatch.setattr(setup, "COMFY", str(tmp_path))
+    monkeypatch.setattr(setup, "sh", fake_sh)
+    monkeypatch.setattr(setup, "PLAN", {"custom_nodes": [
+        {"id": "opted-in", "url": "https://github.com/a/opted-in", "install_script": True},
+        {"id": "plain", "url": "https://github.com/a/plain"},
+    ]})
+    setup.install_custom_nodes()
+    assert [c for c in cmds if "install.py" in c] == [f"cd {tmp_path}/custom_nodes/opted-in && python install.py"]

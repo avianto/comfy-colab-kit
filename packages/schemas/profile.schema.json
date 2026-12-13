@@ -253,6 +253,10 @@
           },
           "license": {
             "type": "string"
+          },
+          "install_script": {
+            "type": "boolean",
+            "description": "Run the pack's own install.py after its requirements.txt (as ComfyUI-Manager does). Opt-in: only for packs whose install.py you have reviewed."
           }
         }
       }

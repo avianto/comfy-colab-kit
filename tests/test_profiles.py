@@ -202,3 +202,19 @@ def test_fetch_plan_only_lists_requested_models():
     assert [w["id"] for w in plan["workflows"]] == ["akhaliq-4step"]
     with pytest.raises(ValueError):
         build_fetch_plan(p, s, ["nope"])
+
+
+def test_custom_node_install_script_flag_reaches_plan_and_must_be_boolean():
+    d = copy.deepcopy(raw())
+    d.setdefault("custom_nodes", []).append(
+        {"id": "lc-vision", "url": "https://github.com/lonecatone23/ComfyUI_LC_Vision_nodes", "install_script": True})
+    d["workflows"][0]["custom_nodes"] = ["lc-vision"]
+    jsonschema.validate(d, SCHEMA)
+    p = parse_profile(d, EXAMPLES_DIR / "moss-image")
+    assert p.custom_nodes["lc-vision"].install_script is True
+    plan = build_plan(p, Settings.from_env({"AUTH_DISABLED": "true"}), [d["workflows"][0]["id"]])
+    assert {n["id"]: n["install_script"] for n in plan["custom_nodes"]}["lc-vision"] is True
+
+    d["custom_nodes"][-1]["install_script"] = "yes"
+    with pytest.raises(ProfileError, match="install_script must be a boolean"):
+        parse_profile(d, EXAMPLES_DIR / "moss-image")

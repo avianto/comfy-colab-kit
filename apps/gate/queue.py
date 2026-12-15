@@ -834,14 +834,24 @@ class JobManager:
         if dry_run:
             return {"ids": deletable, "pinned_ids": pinned, "skipped_active": skipped_active, "not_found": not_found}
 
-        # Safe off the event loop: the dispatcher never picks up a terminal job.
-        records = await asyncio.to_thread(lambda: [(i, self._delete_job_record(i, delete_files)) for i in deletable])
         deleted_ids: list[str] = []
         unshared: list[dict[str, Any]] = []
         job_prefixes: list[str] = []
         prompt_ids: list[str] = []
-        for job_id, record in records:
+        for position, job_id in enumerate(deletable):
+            if position and position % 50 == 0:
+                await asyncio.sleep(0)
+            # Re-check with no await before the delete: queue auto-retry can dispatch an interrupted job.
+            current = self.db.get_job(job_id, include_prompt=False)
+            if current is None:
+                not_found += 1
+                continue
+            if current["status"] not in TERMINAL_STATUSES or job_id == self._active_job_id:
+                skipped_active += 1
+                continue
+            record = self._delete_job_record(job_id, delete_files)
             if record is None:
+                not_found += 1
                 continue
             deleted_ids.append(job_id)
             unshared += record[0]

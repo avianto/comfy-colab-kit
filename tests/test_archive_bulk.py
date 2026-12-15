@@ -464,3 +464,22 @@ def test_archive_ui_has_bulk_controls_and_bilingual_i18n() -> None:
     for key in BULK_I18N_KEYS:
         assert f"{key}:" in english, f"missing en key {key}"
         assert f"{key}:" in chinese, f"missing zh key {key}"
+
+
+async def test_bulk_delete_skips_job_the_dispatcher_starts_mid_delete(tmp_path: Path) -> None:
+    jm = _local_job_manager(tmp_path)
+    for job_id, created_at in (("first", 2000.0), ("retried", 1000.0)):
+        jm.db.create_job(f"cp-{job_id}", "tiny", {}, job_id=job_id, status="interrupted", created_at=created_at)
+    real_delete_job_record = jm._delete_job_record
+
+    def dispatcher_picks_up_retried(job_id: str, delete_files: bool):
+        if job_id == "first":
+            # what the dispatcher does when queue auto-retry picks an interrupted job
+            jm._active_job_id = "retried"
+            jm.db.update_job_status("retried", "running")
+        return real_delete_job_record(job_id, delete_files)
+
+    jm._delete_job_record = dispatcher_picks_up_retried
+    result = await jm.bulk_delete_jobs(["first", "retried"])
+    assert result["ids"] == ["first"] and result["skipped_active"] == 1
+    assert jm.db.get_job("retried", include_prompt=False) is not None

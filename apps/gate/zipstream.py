@@ -57,7 +57,7 @@ def flat_entry_name(
     name = "_".join((
         sanitize_filename(profile_id, "profile"),
         day,
-        sanitize_filename(job_id[:8], "job"),
+        sanitize_filename(job_id.removeprefix("job_")[:8], "job"),
         sanitize_filename(filename),
     ))
     stem, ext = posixpath.splitext(name)

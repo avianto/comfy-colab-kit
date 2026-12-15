@@ -42,4 +42,5 @@ def test_flat_entry_name_sanitizes_and_deduplicates():
     assert first == "moss-image_20251215_abcdef12_ComfyUI_00001_.png"
     assert second.endswith("_2.png")
     assert flat_entry_name("p", None, "j", "", set()) == "p_00000000_j_output.bin"
+    assert flat_entry_name("p", 1765756800.0, "job_94d58455c8aa0011", "a.png", set()) == "p_20251215_94d58455_a.png"
     assert sanitize_filename("../../../\x00bad:name?.png") == "bad_name_.png"

@@ -1266,6 +1266,12 @@ async def archive_download_route(request: web.Request) -> web.StreamResponse:
         await resp.write_eof()
     except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
         pass
+    finally:
+        # On an aborted download this writes the end record into the sink only; it is never sent.
+        try:
+            zf.close()
+        except Exception:  # noqa: BLE001
+            pass
     return resp
 
 

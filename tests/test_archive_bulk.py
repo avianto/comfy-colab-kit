@@ -327,6 +327,18 @@ class _TrackingStream:
         self.closed = True
 
 
+def _track_zip_files(monkeypatch) -> list[zipfile.ZipFile]:
+    created: list[zipfile.ZipFile] = []
+
+    class TrackedZipFile(zipfile.ZipFile):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr("gate.app.zipfile.ZipFile", TrackedZipFile)
+    return created
+
+
 class _FakeStreamStore(LocalArchiveStore):
     def __init__(self, root: Path, stream: _TrackingStream) -> None:
         super().__init__(root)
@@ -338,6 +350,7 @@ class _FakeStreamStore(LocalArchiveStore):
 
 async def test_archive_download_closes_stream_on_client_disconnect(tmp_path: Path, monkeypatch) -> None:
     stream = _TrackingStream([b"chunk1", b"chunk2"])
+    zip_files = _track_zip_files(monkeypatch)
     app, client = await _route_client(tmp_path, store=_FakeStreamStore(tmp_path / "archive", stream))
     try:
         _create_completed_job(app[JOBS], "jobA")
@@ -357,12 +370,14 @@ async def test_archive_download_closes_stream_on_client_disconnect(tmp_path: Pat
         resp = await client.post("/_gate/archive/download", json={"job_ids": ["jobA"]})
         await resp.read()
         assert stream.closed is True
+        assert all(z.fp is None for z in zip_files)
     finally:
         await client.close()
 
 
-async def test_archive_download_aborts_on_mid_file_failure(tmp_path: Path) -> None:
+async def test_archive_download_aborts_on_mid_file_failure(tmp_path: Path, monkeypatch) -> None:
     stream = _TrackingStream([b"partial"], fail_after=True)
+    zip_files = _track_zip_files(monkeypatch)
     app, client = await _route_client(tmp_path, store=_FakeStreamStore(tmp_path / "archive", stream))
     try:
         _create_completed_job(app[JOBS], "jobA")
@@ -372,6 +387,7 @@ async def test_archive_download_aborts_on_mid_file_failure(tmp_path: Path) -> No
         with pytest.raises(aiohttp.ClientPayloadError):
             await resp.read()
         assert stream.closed is True
+        assert all(z.fp is None for z in zip_files)
     finally:
         await client.close()
 

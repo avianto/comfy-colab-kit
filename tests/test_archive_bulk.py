@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import json
+import zipfile
 from pathlib import Path
+
+import aiohttp
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 
 from gate.app import JOBS, SESSION, build_app
 from gate.config import Settings
@@ -9,6 +17,7 @@ from gate.db import GateDB
 from gate.gdrive import GoogleDriveStore
 from gate.profiles import load_profile
 from gate.queue import JobManager
+from gate.storage import LocalArchiveStore
 from tests.fake_gdrive import FakeGDriveServer
 from tests.fakes import FakeColab
 from tests.test_archive_delete import ROOT, _local_job_manager
@@ -182,3 +191,230 @@ async def test_bulk_delete_gdrive_throttled_cleanup(tmp_path: Path) -> None:
             await jm.wait_cleanup()
             await store.close()
             await app[JOBS].store.close()
+
+
+def _route_settings(tmp_path: Path) -> Settings:
+    return Settings.from_env({
+        "AUTH_DISABLED": "true",
+        "STATE_DIR": str(tmp_path / "state"),
+        "ARCHIVE_DIR": str(tmp_path / "archive"),
+        "THUMBS_DIR": str(tmp_path / "thumbs"),
+        "ARCHIVE_BACKEND": "local",
+        "AGENT_TOKEN_FILE": "",
+    })
+
+
+async def _route_client(tmp_path: Path, store=None) -> tuple[web.Application, TestClient]:
+    app = build_app(_route_settings(tmp_path), FakeColab(),
+                    {"tiny": load_profile(ROOT / "tests/fixtures/profiles/tiny")},
+                    run_background=False, run_dispatcher=False, store=store)
+    app[JOBS].db.ensure_initialized()
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    return app, client
+
+
+def _create_completed_job(jm: JobManager, job_id: str, **kwargs) -> dict:
+    return jm.db.create_job(f"cp-{job_id}", "tiny", {}, job_id=job_id, status="completed",
+                            created_at=1765382400.0, **kwargs)
+
+
+async def test_archive_download_json_and_form_payload_valid_zip_with_manifest(tmp_path: Path) -> None:
+    app, client = await _route_client(tmp_path)
+    try:
+        jm = app[JOBS]
+        _create_completed_job(jm, "jobA", prompt_text="a red fox", seed=42)
+        _create_completed_job(jm, "jobB")
+        await _store_output(jm, "jobA", "render.png", b"A" * 5000)
+        await _store_output(jm, "jobB", "render.png", b"B" * 10)
+
+        resp = await client.post("/_gate/archive/download", json={"job_ids": ["jobA", "jobB"]})
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == "application/zip"
+        assert resp.headers["Content-Disposition"].startswith('attachment; filename="comfy-archive-')
+        with zipfile.ZipFile(io.BytesIO(await resp.read())) as zf:
+            assert zf.testzip() is None
+            names = zf.namelist()
+            assert names == ["tiny_20251210_jobA_render.png", "tiny_20251210_jobB_render.png", "manifest.json"]
+            assert zf.read(names[0]) == b"A" * 5000
+            manifest = json.loads(zf.read("manifest.json"))
+        assert manifest["count"] == 2 and manifest["errors"] == []
+        first = next(f for f in manifest["files"] if f["job_id"] == "jobA")
+        assert first["prompt_text"] == "a red fox" and first["seed"] == 42
+        assert first["created_at"] == 1765382400.0 and first["entry"] == names[0]
+        assert first["original_filename"] == "render.png" and first["size_bytes"] == 5000
+
+        form = await client.post("/_gate/archive/download",
+                                 data={"payload": json.dumps({"filter": {"profile": "tiny"}})})
+        assert form.status == 200
+        with zipfile.ZipFile(io.BytesIO(await form.read())) as zf:
+            assert len(zf.namelist()) == 3
+    finally:
+        await client.close()
+
+
+async def test_archive_download_dry_run_404_and_400(tmp_path: Path) -> None:
+    app, client = await _route_client(tmp_path)
+    try:
+        jm = app[JOBS]
+        _create_completed_job(jm, "jobA")
+        _create_completed_job(jm, "empty")
+        await _store_output(jm, "jobA", "one.png", b"1" * 100)
+        await _store_output(jm, "jobA", "two.png", b"2" * 50)
+
+        dry = await client.post("/_gate/archive/download", json={"job_ids": ["jobA", "empty"], "dry_run": True})
+        assert await dry.json() == {"job_count": 1, "file_count": 2, "total_bytes": 150}
+
+        none = await client.post("/_gate/archive/download", json={"job_ids": ["empty"]})
+        assert none.status == 404 and (await none.json())["error"] == "no_outputs"
+
+        for body in ({}, {"job_ids": []}, {"job_ids": "jobA"}, {"job_ids": [f"j{i}" for i in range(5001)]}):
+            bad = await client.post("/_gate/archive/download", json=body)
+            assert bad.status == 400, body
+        broken = await client.post("/_gate/archive/download", data={"payload": "{not json"})
+        assert broken.status == 400
+    finally:
+        await client.close()
+
+
+async def test_archive_download_skips_missing_drive_blob_and_records_manifest_error(tmp_path: Path) -> None:
+    async with FakeGDriveServer(tmp_path / "gdrive_srv") as gd:
+        oauth_file = tmp_path / "oauth.json"
+        gd.write_oauth_file(oauth_file)
+        store = GoogleDriveStore(oauth_file, cache_dir=tmp_path / "cache")
+        app, client = await _route_client(tmp_path, store=store)
+        try:
+            jm = app[JOBS]
+            _create_completed_job(jm, "jobA")
+            _create_completed_job(jm, "jobB")
+            await _store_output(jm, "jobA", "kept.png", b"kept")
+            gone = await _store_output(jm, "jobB", "gone.png", b"gone")
+            assert await store.delete_blob(gone["storage_key"], gone["remote_id"])
+
+            resp = await client.post("/_gate/archive/download", json={"job_ids": ["jobA", "jobB"]})
+            assert resp.status == 200
+            with zipfile.ZipFile(io.BytesIO(await resp.read())) as zf:
+                assert zf.testzip() is None
+                assert zf.namelist() == ["tiny_20251210_jobA_kept.png", "manifest.json"]
+                manifest = json.loads(zf.read("manifest.json"))
+            assert manifest["count"] == 1
+            assert [(e["job_id"], e["asset_id"], e["filename"]) for e in manifest["errors"]] == [
+                ("jobB", gone["id"], "gone.png")
+            ]
+        finally:
+            await client.close()
+            await store.close()
+
+
+class _TrackingStream:
+    def __init__(self, chunks: list[bytes], fail_after: bool = False) -> None:
+        self._chunks = iter(chunks)
+        self._fail_after = fail_after
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> bytes:
+        try:
+            return next(self._chunks)
+        except StopIteration as e:
+            if self._fail_after:
+                raise RuntimeError("upstream dropped mid-file") from e
+            raise StopAsyncIteration from e
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class _FakeStreamStore(LocalArchiveStore):
+    def __init__(self, root: Path, stream: _TrackingStream) -> None:
+        super().__init__(root)
+        self.stream = stream
+
+    async def open_output_stream(self, storage_key: str, remote_id: str, range_header: str | None = None):
+        return 200, {}, self.stream
+
+
+async def test_archive_download_closes_stream_on_client_disconnect(tmp_path: Path, monkeypatch) -> None:
+    stream = _TrackingStream([b"chunk1", b"chunk2"])
+    app, client = await _route_client(tmp_path, store=_FakeStreamStore(tmp_path / "archive", stream))
+    try:
+        _create_completed_job(app[JOBS], "jobA")
+        asset = app[JOBS].db.add_output_asset("sha", "a.png", "image/png", 12, "local", "archive/x/a.png")
+        app[JOBS].db.link_job_asset("jobA", asset["id"], "output")
+        writes = 0
+        real_write = web.StreamResponse.write
+
+        async def write_then_reset(self, data):
+            nonlocal writes
+            writes += 1
+            if writes > 1:
+                raise ConnectionResetError("client went away")
+            return await real_write(self, data)
+
+        monkeypatch.setattr(web.StreamResponse, "write", write_then_reset)
+        resp = await client.post("/_gate/archive/download", json={"job_ids": ["jobA"]})
+        await resp.read()
+        assert stream.closed is True
+    finally:
+        await client.close()
+
+
+async def test_archive_download_aborts_on_mid_file_failure(tmp_path: Path) -> None:
+    stream = _TrackingStream([b"partial"], fail_after=True)
+    app, client = await _route_client(tmp_path, store=_FakeStreamStore(tmp_path / "archive", stream))
+    try:
+        _create_completed_job(app[JOBS], "jobA")
+        asset = app[JOBS].db.add_output_asset("sha", "a.png", "image/png", 12, "local", "archive/x/a.png")
+        app[JOBS].db.link_job_asset("jobA", asset["id"], "output")
+        resp = await client.post("/_gate/archive/download", json={"job_ids": ["jobA"]})
+        with pytest.raises(aiohttp.ClientPayloadError):
+            await resp.read()
+        assert stream.closed is True
+    finally:
+        await client.close()
+
+
+async def test_bulk_delete_route_dry_run_then_execute_with_ids(tmp_path: Path) -> None:
+    app, client = await _route_client(tmp_path)
+    try:
+        jm = app[JOBS]
+        for job_id in ("jobA", "jobB"):
+            _create_completed_job(jm, job_id)
+        _create_completed_job(jm, "pinned1", pinned=True)
+        jm.db.create_job("cp-q", "tiny", {}, job_id="queued1", status="queued")
+
+        dry = await client.post("/_gate/jobs/bulk-delete", json={"filter": {"profile": "tiny"}, "dry_run": True})
+        assert dry.status == 200
+        plan = await dry.json()
+        assert sorted(plan["ids"]) == ["jobA", "jobB"]
+        assert plan["pinned_ids"] == ["pinned1"] and plan["skipped_active"] == 1
+        assert jm.db.get_job("jobA", include_prompt=False) is not None
+
+        done = await client.post("/_gate/jobs/bulk-delete", json={"job_ids": plan["ids"] + plan["pinned_ids"],
+                                                                   "include_pinned": True})
+        assert done.status == 200
+        result = await done.json()
+        assert result["deleted"] == 3 and result["skipped_pinned"] == 0
+        await jm.wait_cleanup()
+        remaining = (await (await client.get("/_gate/jobs")).json())["jobs"]
+        assert [j["id"] for j in remaining] == ["queued1"]
+    finally:
+        await client.close()
+
+
+async def test_bulk_delete_route_rejects_non_json_and_filter_execute(tmp_path: Path) -> None:
+    app, client = await _route_client(tmp_path)
+    try:
+        _create_completed_job(app[JOBS], "jobA")
+        plain = await client.post("/_gate/jobs/bulk-delete", data=json.dumps({"job_ids": ["jobA"]}),
+                                  headers={"Content-Type": "text/plain"})
+        assert plain.status == 415
+        filtered = await client.post("/_gate/jobs/bulk-delete", json={"filter": {"profile": "tiny"}})
+        assert filtered.status == 400
+        empty = await client.post("/_gate/jobs/bulk-delete", json={})
+        assert empty.status == 400
+        assert app[JOBS].db.get_job("jobA", include_prompt=False) is not None
+    finally:
+        await client.close()

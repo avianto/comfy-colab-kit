@@ -9,6 +9,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from aiohttp import web
@@ -18,6 +19,7 @@ from .auth import AuthError, IDENT, Identity, JWKSCache, authorize, identify
 from .colab import ColabCLI, ColabError, ColabRunner
 from .config import Settings, read_secret_file
 from .db import GateDB, DB_KEY
+from .gdrive import GDriveError
 from .device_auth import (
     create_agent_token_endpoint,
     device_approve_endpoint,
@@ -34,6 +36,7 @@ from .queue import JobManager
 from .session import REPO_ROOT, Session
 from .state import State
 from .storage import ArchiveStore, build_store, parse_range_header
+from .zipstream import ZipSink, flat_entry_name
 
 log = logging.getLogger("gate")
 def _find_web_dir() -> Path:
@@ -1105,6 +1108,167 @@ async def archive_asset_route(request: web.Request) -> web.StreamResponse:
     return resp
 
 
+_BULK_MAX_JOBS = 5000
+
+
+class _BulkRequestError(ValueError):
+    pass
+
+
+async def _read_bulk_body(request: web.Request) -> dict:
+    try:
+        if request.content_type == "application/x-www-form-urlencoded":
+            body = json.loads((await request.post()).get("payload") or "")
+        else:
+            body = await request.json()
+    except ValueError as exc:
+        raise _BulkRequestError("body must be JSON, or a form field 'payload' holding JSON") from exc
+    if not isinstance(body, dict):
+        raise _BulkRequestError("body must be a JSON object")
+    return body
+
+
+def _bulk_selector(body: dict) -> tuple[list[str] | None, dict | None]:
+    job_ids = body.get("job_ids")
+    if job_ids is not None:
+        if not isinstance(job_ids, list) or not job_ids or not all(isinstance(i, str) for i in job_ids):
+            raise _BulkRequestError("job_ids must be a non-empty list of strings")
+        if len(job_ids) > _BULK_MAX_JOBS:
+            raise _BulkRequestError(f"at most {_BULK_MAX_JOBS} job_ids per request")
+        return job_ids, None
+    filters = body.get("filter")
+    if isinstance(filters, dict):
+        pinned = filters.get("pinned")
+        return None, {
+            "profile": str(filters.get("profile") or "") or None,
+            "status": str(filters.get("status") or "") or None,
+            "q": str(filters.get("q") or "") or None,
+            "pinned": pinned if isinstance(pinned, bool) else None,
+        }
+    raise _BulkRequestError("send job_ids or filter")
+
+
+def _zip_date_time(created_at: float | None) -> tuple[int, int, int, int, int, int]:
+    # ZIP times carry no time zone; unzip tools read them as local time.
+    stamp = time.localtime(float(created_at) if created_at else time.time())[:6]
+    return stamp if stamp[0] >= 1980 else (1980, 1, 1, 0, 0, 0)
+
+
+async def bulk_delete_jobs_route(request: web.Request) -> web.Response:
+    # JSON only: a cross-site form cannot send this content type without a CORS preflight.
+    if request.content_type != "application/json":
+        return err(415, "unsupported_media_type", "send the body as application/json")
+    try:
+        body = await _read_bulk_body(request)
+        job_ids, filters = _bulk_selector(body)
+    except _BulkRequestError as exc:
+        return err(400, "bad_request", str(exc))
+    dry_run = body.get("dry_run") is True
+    if filters is not None:
+        if not dry_run:
+            return err(400, "bad_request", "execute requires job_ids from the dry run")
+        job_ids = request.app[DB_KEY].list_matching_job_ids(**filters, limit=_BULK_MAX_JOBS)
+    result = await request.app[JOBS].bulk_delete_jobs(
+        job_ids or [],
+        delete_files=body.get("delete_files") is not False,
+        include_pinned=body.get("include_pinned") is True,
+        dry_run=dry_run,
+    )
+    return web.json_response(result)
+
+
+async def archive_download_route(request: web.Request) -> web.StreamResponse:
+    try:
+        body = await _read_bulk_body(request)
+        job_ids, filters = _bulk_selector(body)
+    except _BulkRequestError as exc:
+        return err(400, "bad_request", str(exc))
+    db: GateDB = request.app[DB_KEY]
+    store: ArchiveStore = request.app[STORE]
+    if filters is not None:
+        job_ids = db.list_matching_job_ids(**filters, limit=_BULK_MAX_JOBS)
+    entries: list[tuple[dict, dict]] = []
+    seen_assets: set[str] = set()
+    for job in db.get_jobs_by_ids(job_ids or []):
+        for asset in job["outputs"]:
+            if asset["id"] not in seen_assets:
+                seen_assets.add(asset["id"])
+                entries.append((job, asset))
+    if body.get("dry_run") is True:
+        return web.json_response({
+            "job_count": len({job["id"] for job, _asset in entries}),
+            "file_count": len(entries),
+            "total_bytes": sum(int(asset.get("size_bytes") or 0) for _job, asset in entries),
+        })
+    if not entries:
+        return err(404, "no_outputs", "no downloadable outputs match the selection")
+
+    archive_name = f"comfy-archive-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    resp = web.StreamResponse(headers={
+        "Content-Type": "application/zip",
+        "Content-Disposition": f'attachment; filename="{archive_name}"',
+        "Cache-Control": "no-store",
+    })
+    sink = ZipSink()
+    zf = zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED)
+    seen_names: set[str] = set()
+    files: list[dict] = []
+    errors: list[dict] = []
+    try:
+        await resp.prepare(request)
+        for job, asset in entries:
+            try:
+                _status, _headers, byte_iter = await store.open_output_stream(
+                    asset["storage_key"], asset.get("remote_id", "")
+                )
+            except (FileNotFoundError, GDriveError) as exc:
+                errors.append({"job_id": job["id"], "asset_id": asset["id"], "filename": asset["filename"],
+                               "error": str(exc) or type(exc).__name__})
+                continue
+            entry = flat_entry_name(job["profile_id"], job.get("created_at"), job["id"], asset["filename"],
+                                    seen_names)
+            size = int(asset.get("size_bytes") or 0)
+            info = zipfile.ZipInfo(entry, date_time=_zip_date_time(job.get("created_at")))
+            info.file_size = size
+            aclose = getattr(byte_iter, "aclose", None)
+            try:
+                # A failure inside this block propagates: the response is never finished, so the
+                # browser marks the download failed instead of saving a ZIP that looks complete.
+                with zf.open(info, "w", force_zip64=(not size or size >= 0xFFFF0000)) as writer:
+                    async for chunk in byte_iter:
+                        writer.write(chunk)
+                        await resp.write(sink.drain())
+            finally:
+                if callable(aclose):
+                    try:
+                        await aclose()
+                    except Exception:  # noqa: BLE001
+                        pass
+            await resp.write(sink.drain())
+            files.append({
+                "job_id": job["id"],
+                "profile_id": job["profile_id"],
+                "asset_id": asset["id"],
+                "entry": entry,
+                "original_filename": asset["filename"],
+                "size_bytes": size,
+                "created_at": job.get("created_at"),
+                "prompt_text": job.get("prompt_text", ""),
+                "seed": job.get("seed"),
+                "accelerator": job.get("accelerator", ""),
+                "elapsed_s": job.get("elapsed_s"),
+                "est_cu": job.get("est_cu"),
+            })
+        manifest = {"generated_at": time.time(), "count": len(files), "files": files, "errors": errors}
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        zf.close()
+        await resp.write(sink.drain())
+        await resp.write_eof()
+    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+        pass
+    return resp
+
+
 async def archive_thumb_route(request: web.Request) -> web.StreamResponse:
     asset_id = request.match_info["asset_id"]
     asset = request.app[DB_KEY].get_asset(asset_id)
@@ -1260,10 +1424,12 @@ def build_app(settings: Settings, colab: ColabRunner | None = None,
     r.add_get("/_gate/archive/profiles", archive_profiles_route)
     r.add_get("/_gate/archive/assets/{asset_id}", archive_asset_route)
     r.add_get("/_gate/archive/thumbs/{asset_id}", archive_thumb_route)
+    r.add_post("/_gate/archive/download", archive_download_route)
     r.add_get("/_gate/jobs", list_jobs_route)
     r.add_post("/_gate/jobs", create_job_route)
     r.add_post("/_gate/jobs/upload", offline_upload_route)
     r.add_post("/_gate/jobs/sync", sync_jobs_route)
+    r.add_post("/_gate/jobs/bulk-delete", bulk_delete_jobs_route)
     r.add_get("/_gate/jobs/{job_id}", get_job_route)
     r.add_post("/_gate/jobs/{job_id}/retry", retry_job_route)
     r.add_post("/_gate/jobs/{job_id}/cancel", cancel_job_route)

@@ -434,3 +434,33 @@ async def test_bulk_delete_route_rejects_non_json_and_filter_execute(tmp_path: P
         assert app[JOBS].db.get_job("jobA", include_prompt=False) is not None
     finally:
         await client.close()
+
+
+BULK_UI_IDS = [
+    "arch-bulk-bar", "arch-select-all", "arch-sel-count", "arch-sel-matching-btn", "arch-bulk-download-btn",
+    "arch-bulk-delete-btn", "arch-sel-clear-btn", "arch-bulk-del-modal", "arch-bulk-del-msg",
+    "arch-bulk-del-pinned-wrap", "arch-bulk-del-pinned", "arch-bulk-del-confirm", "arch-bulk-del-cancel",
+    "arch-dl-form", "arch-dl-payload",
+]
+BULK_I18N_KEYS = [
+    "archive_select_all", "archive_selected_count", "archive_select_matching", "archive_all_matching_selected",
+    "archive_bulk_download", "archive_bulk_delete", "archive_clear_selection", "archive_select_job",
+    "archive_download_starting", "archive_download_none", "archive_bulk_del_title", "archive_bulk_del_msg",
+    "archive_bulk_del_skipped", "archive_bulk_del_pinned", "archive_bulk_del_nothing", "archive_bulk_del_confirm",
+    "archive_bulk_del_cancel", "archive_bulk_deleted",
+]
+
+
+def test_archive_ui_has_bulk_controls_and_bilingual_i18n() -> None:
+    html = (ROOT / "apps/gate/web/index.html").read_text(encoding="utf-8")
+    for element_id in BULK_UI_IDS:
+        assert f'id="{element_id}"' in html, f"missing id={element_id!r}"
+    assert 'name="arch-dl-frame"' in html and 'target="arch-dl-frame"' in html
+    assert 'action="/_gate/archive/download"' in html
+    assert "/_gate/jobs/bulk-delete" in html
+    assert '"bulk_deleted"' in html
+    english = html[html.index("\n en:{"):html.index("\n zh:{")]
+    chinese = html[html.index("\n zh:{"):html.index("\nfunction t(")]
+    for key in BULK_I18N_KEYS:
+        assert f"{key}:" in english, f"missing en key {key}"
+        assert f"{key}:" in chinese, f"missing zh key {key}"

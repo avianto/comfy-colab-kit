@@ -455,6 +455,24 @@ dialog.archive-dialog::backdrop,dialog.lightbox-dialog::backdrop{background:rgba
 .arch-act.pinned{color:var(--y);border-color:rgba(249,171,0,.45);background:rgba(249,171,0,.12)}
 .arch-act.danger:hover{color:var(--bad);border-color:var(--bad)}
 .arch-empty{text-align:center;padding:40px 16px;color:var(--muted);font-size:13px}
+.arch-card{position:relative}
+.arch-card.selected{border-color:var(--y);box-shadow:0 0 0 1px var(--y)}
+.arch-check{position:absolute;top:8px;left:8px;z-index:2;width:18px;height:18px;margin:0;accent-color:var(--y);cursor:pointer}
+.arch-bulk-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:32px;font:12px system-ui,-apple-system,sans-serif;color:var(--muted)}
+.arch-bulk-bar[hidden]{display:none}
+.arch-bulk-bar label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--fg);font-weight:600}
+.arch-bulk-bar input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--y)}
+.arch-bulk-actions{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.arch-link-btn{border:0;background:none;padding:0;color:var(--y);font:600 12px system-ui,-apple-system,sans-serif;cursor:pointer}
+.arch-link-btn:disabled{color:var(--muted);cursor:default}
+.arch-btn.danger:hover{border-color:var(--bad);color:var(--bad)}
+dialog.arch-confirm-dialog{border:1px solid var(--line2);border-radius:14px;background:var(--popover);color:var(--fg);padding:18px;margin:auto;width:min(420px,calc(100vw - 24px));box-shadow:0 24px 64px rgba(0,0,0,.65)}
+dialog.arch-confirm-dialog::backdrop{background:rgba(8,6,12,.6)}
+:root[data-theme=light] dialog.arch-confirm-dialog{background:#FFFFFF;border-color:rgba(15,23,42,.14);box-shadow:0 24px 64px rgba(15,23,42,.18)}
+.arch-confirm-dialog h2{margin:0 0 10px;font-size:15px}
+.arch-confirm-dialog p{margin:0 0 8px;font-size:13px;line-height:1.45}
+.arch-confirm-dialog label{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+.arch-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 /* Lightbox Modal */
 .lb-body{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);min-height:0;overflow-y:auto}
 @media (max-width:760px){.lb-body{grid-template-columns:1fr}}
@@ -788,11 +806,34 @@ dialog.archive-dialog::backdrop,dialog.lightbox-dialog::backdrop{background:rgba
       </select>
       <button type="button" class="arch-toggle" id="arch-pinned-toggle" aria-pressed="false">Pinned only</button>
     </div>
+    <div class="arch-bulk-bar" id="arch-bulk-bar" hidden>
+      <label><input type="checkbox" id="arch-select-all"> <span id="arch-select-all-lbl">Select all</span></label>
+      <span id="arch-sel-count" aria-live="polite"></span>
+      <button type="button" class="arch-link-btn" id="arch-sel-matching-btn" hidden></button>
+      <span class="arch-bulk-actions">
+        <button type="button" class="arch-btn" id="arch-bulk-download-btn" hidden>Download ZIP</button>
+        <button type="button" class="arch-btn danger" id="arch-bulk-delete-btn" hidden>Delete</button>
+        <button type="button" class="arch-btn" id="arch-sel-clear-btn" hidden>Clear</button>
+      </span>
+    </div>
   </div>
   <div class="arch-body">
     <div class="arch-grid" id="arch-grid"></div>
   </div>
 </dialog>
+
+<dialog id="arch-bulk-del-modal" class="arch-confirm-dialog" closedby="any" aria-labelledby="arch-bulk-del-title">
+  <h2 id="arch-bulk-del-title">Delete jobs</h2>
+  <p id="arch-bulk-del-msg"></p>
+  <p id="arch-bulk-del-skip" hidden></p>
+  <label id="arch-bulk-del-pinned-wrap" hidden><input type="checkbox" id="arch-bulk-del-pinned"> <span id="arch-bulk-del-pinned-lbl"></span></label>
+  <div class="arch-confirm-actions">
+    <button type="button" class="arch-btn" id="arch-bulk-del-cancel">Cancel</button>
+    <button type="button" class="arch-btn danger" id="arch-bulk-del-confirm">Delete</button>
+  </div>
+</dialog>
+<form id="arch-dl-form" method="POST" action="/_gate/archive/download" target="arch-dl-frame" hidden><input type="hidden" name="payload" id="arch-dl-payload"></form>
+<iframe name="arch-dl-frame" title="Archive download" hidden></iframe>
 
 <!-- Lightbox Viewer Modal -->
 <dialog id="lightbox-modal" class="lightbox-dialog" closedby="any" aria-labelledby="lightbox-title">
@@ -878,6 +919,14 @@ const I18N={
   archive_no_prompt:"(No prompt text)",archive_pin:"Pin",archive_unpin:"Unpin",archive_retry:"Re-run",archive_cancel:"Cancel",archive_delete:"Delete",
   archive_delete_confirm:"Delete this job and its archived output files?",
   archive_last_backup:"Last backup: {time}",archive_backup_never:"No DB backup yet",
+  archive_select_all:"Select all",archive_selected_count:"{n} selected",archive_select_job:"Select job",
+  archive_select_matching:"Select all {total} matching",archive_all_matching_selected:"All {total} matching selected",
+  archive_bulk_download:"Download ZIP",archive_bulk_delete:"Delete",archive_clear_selection:"Clear",
+  archive_download_starting:"Downloading {files} files (~{size})…",archive_download_none:"The selected jobs have no output files to download.",
+  archive_bulk_del_title:"Delete jobs",archive_bulk_del_msg:"Delete {n} jobs and their archived output files?",
+  archive_bulk_del_skipped:"{n} queued, running or archiving jobs will be skipped.",archive_bulk_del_pinned:"Also delete {n} pinned jobs",
+  archive_bulk_del_nothing:"None of the selected jobs can be deleted.",archive_bulk_del_confirm:"Delete",archive_bulk_del_cancel:"Cancel",
+  archive_bulk_deleted:"Deleted {n} jobs.",
   lb_title:"Output Viewer",lb_download:"Download",lb_prompt:"Prompt",lb_copy:"Copy",lb_copied:"Copied!",
   lb_profile:"Profile",lb_gpu:"GPU",lb_seed:"Seed",lb_elapsed:"Elapsed",lb_cu:"Est. CU",lb_status:"Status",lb_no_media:"No output media recorded for this job."
  },
@@ -926,6 +975,14 @@ const I18N={
   archive_no_prompt:"(无提示词文本)",archive_pin:"置顶",archive_unpin:"取消置顶",archive_retry:"重试",archive_cancel:"取消",archive_delete:"删除",
   archive_delete_confirm:"确定删除此任务及其归档输出文件吗？",
   archive_last_backup:"最近备份：{time}",archive_backup_never:"暂无数据库备份",
+  archive_select_all:"全选",archive_selected_count:"已选 {n} 项",archive_select_job:"选择任务",
+  archive_select_matching:"选择全部 {total} 个匹配任务",archive_all_matching_selected:"已选择全部 {total} 个匹配任务",
+  archive_bulk_download:"下载 ZIP",archive_bulk_delete:"删除",archive_clear_selection:"清除选择",
+  archive_download_starting:"正在下载 {files} 个文件（约 {size}）…",archive_download_none:"所选任务没有可下载的输出文件。",
+  archive_bulk_del_title:"删除任务",archive_bulk_del_msg:"确定删除 {n} 个任务及其归档输出文件吗？",
+  archive_bulk_del_skipped:"将跳过 {n} 个排队中、运行中或归档中的任务。",archive_bulk_del_pinned:"同时删除 {n} 个置顶任务",
+  archive_bulk_del_nothing:"所选任务均无法删除。",archive_bulk_del_confirm:"删除",archive_bulk_del_cancel:"取消",
+  archive_bulk_deleted:"已删除 {n} 个任务。",
   lb_title:"作品详情",lb_download:"下载原文件",lb_prompt:"提示词 (Prompt)",lb_copy:"复制",lb_copied:"已复制!",
   lb_profile:"预设",lb_gpu:"显卡",lb_seed:"种子",lb_elapsed:"耗时",lb_cu:"预估 CU",lb_status:"状态",lb_no_media:"该任务暂无输出媒体文件。"
  }
@@ -970,7 +1027,9 @@ $("theme").onclick=()=>{const n=root.dataset.theme==="dark"?"light":"dark";root.
 // Archive & Queue + Lightbox state (must be initialized before updateLanguageUI() runs)
 const archiveModal=$("archive-modal");
 const lightboxModal=$("lightbox-modal");
-const archiveState={profile:"",status:"all",q:"",pinned:false,jobs:[],profiles:[],storage:null,loading:false,lbJob:null,lbIndex:0};
+const bulkDelModal=$("arch-bulk-del-modal");
+const archiveState={profile:"",status:"all",q:"",pinned:false,jobs:[],profiles:[],storage:null,loading:false,lbJob:null,lbIndex:0,
+ total:0,selectedIds:new Set(),selectAllMatching:false,lastClickedIndex:-1};
 const reducedMotionQuery=window.matchMedia?window.matchMedia("(prefers-reduced-motion: reduce)"):null;
 
 // Unified Menu State & Backdrop Management
@@ -2020,6 +2079,18 @@ function connect(){
   api("/_gate/status?cid="+encodeURIComponent(cid)).then(fresh=>{S=Object.assign({},S||{},fresh);render()}).catch(()=>{});
   let ev=null;
   try{ev=JSON.parse(e.data);}catch(_){}
+  if(ev&&ev.event==="bulk_deleted"&&Array.isArray(ev.ids)){
+   const gone=new Set(ev.ids);
+   if(lightboxModal&&lightboxModal.open&&archiveState.lbJob&&gone.has(archiveState.lbJob.id))lightboxModal.close();
+   for(const id of gone)archiveState.selectedIds.delete(id);
+   if(archiveModal&&archiveModal.open){
+    archiveState.jobs=archiveState.jobs.filter(j=>!gone.has(j.id));
+    for(const id of gone)removeArchiveCardDom(id);
+    renderArchiveBulkBar();
+   }
+   if(typeof scheduleArchiveRefresh==="function")scheduleArchiveRefresh();
+   return;
+  }
   if(ev&&ev.event==="deleted"&&ev.id&&lightboxModal&&lightboxModal.open&&archiveState.lbJob&&archiveState.lbJob.id===ev.id){
    lightboxModal.close();
   }
@@ -2045,6 +2116,7 @@ function enableDialogLightDismissFallback(dlg){
 }
 enableDialogLightDismissFallback(archiveModal);
 enableDialogLightDismissFallback(lightboxModal);
+enableDialogLightDismissFallback(bulkDelModal);
 
 function updateArchiveLanguageUI(){
  if($("archive-btn-lbl"))$("archive-btn-lbl").textContent=t("archive_btn");
@@ -2169,6 +2241,7 @@ function renderArchiveProfiles(){
   btn.textContent=label;
   btn.onclick=()=>{
    archiveState.profile=id;
+   clearArchiveSelection();
    renderArchiveProfiles();
    loadArchiveJobs();
   };
@@ -2206,6 +2279,7 @@ function observeLazyVideos(container){
 }
 
 function renderArchiveGrid(){
+ renderArchiveBulkBar();
  const grid=$("arch-grid");
  if(!grid)return;
  if(archiveState.loading&&!archiveState.jobs.length){
@@ -2218,10 +2292,19 @@ function renderArchiveGrid(){
  }
  grid.innerHTML="";
  const supportsLazyMedia=Object.hasOwn(HTMLMediaElement.prototype,"loading");
- for(const job of archiveState.jobs){
+ for(const [index,job] of archiveState.jobs.entries()){
   const cardEl=document.createElement("article");
   cardEl.className="arch-card";
   cardEl.dataset.jobId=job.id;
+  const selected=archiveState.selectAllMatching||archiveState.selectedIds.has(job.id);
+  cardEl.classList.toggle("selected",selected);
+  const check=document.createElement("input");
+  check.type="checkbox";
+  check.className="arch-check";
+  check.checked=selected;
+  check.setAttribute("aria-label",t("archive_select_job"));
+  check.onclick=(e)=>{e.stopPropagation();toggleArchiveSelection(index,e.shiftKey,check.checked);};
+  cardEl.appendChild(check);
   const outs=getJobOutputs(job);
   const out0=outs[0]||null;
   const mediaBtn=document.createElement("button");
@@ -2369,6 +2452,8 @@ async function loadArchiveJobs(){
   params.set("limit","60");
   const res=await api(`/_gate/jobs?${params.toString()}`);
   archiveState.jobs=Array.isArray(res)?res:(res.jobs||[]);
+  archiveState.total=Number(res&&res.total)||archiveState.jobs.length;
+  archiveState.lastClickedIndex=-1;
  }catch(e){
   showToast(e.message);
  }finally{
@@ -2413,6 +2498,141 @@ function removeArchiveCardDom(jobId){
  if(!archiveState.jobs.length){
   renderArchiveGrid();
  }
+}
+
+function archiveSelectedCount(){
+ return archiveState.selectAllMatching?archiveState.total:archiveState.selectedIds.size;
+}
+
+function renderArchiveBulkBar(){
+ const bar=$("arch-bulk-bar");
+ if(!bar)return;
+ const jobs=archiveState.jobs;
+ bar.hidden=!jobs.length;
+ const count=archiveSelectedCount();
+ const loadedSelected=jobs.filter(j=>archiveState.selectedIds.has(j.id)).length;
+ const allLoaded=jobs.length>0&&loadedSelected===jobs.length;
+ const master=$("arch-select-all");
+ master.checked=archiveState.selectAllMatching||allLoaded;
+ master.indeterminate=!master.checked&&loadedSelected>0;
+ $("arch-select-all-lbl").textContent=t("archive_select_all");
+ $("arch-sel-count").textContent=count?t("archive_selected_count",{n:count}):"";
+ const matching=$("arch-sel-matching-btn");
+ matching.hidden=!(archiveState.total>jobs.length&&(allLoaded||archiveState.selectAllMatching));
+ matching.disabled=archiveState.selectAllMatching;
+ matching.textContent=t(archiveState.selectAllMatching?"archive_all_matching_selected":"archive_select_matching",{total:archiveState.total});
+ for(const[id,key]of[["arch-bulk-download-btn","archive_bulk_download"],["arch-bulk-delete-btn","archive_bulk_delete"],["arch-sel-clear-btn","archive_clear_selection"]]){
+  $(id).hidden=!count;
+  $(id).textContent=t(key);
+ }
+}
+
+function syncArchiveSelectionUI(){
+ const grid=$("arch-grid");
+ if(grid)for(const card of grid.querySelectorAll(".arch-card")){
+  const on=archiveState.selectAllMatching||archiveState.selectedIds.has(card.dataset.jobId);
+  card.classList.toggle("selected",on);
+  const box=card.querySelector(".arch-check");
+  if(box)box.checked=on;
+ }
+ renderArchiveBulkBar();
+}
+
+function toggleArchiveSelection(index,shiftKey,checked){
+ if(archiveState.selectAllMatching){
+  archiveState.selectAllMatching=false;
+  for(const j of archiveState.jobs)archiveState.selectedIds.add(j.id);
+ }
+ const anchor=shiftKey&&archiveState.lastClickedIndex>=0?archiveState.lastClickedIndex:index;
+ for(let i=Math.min(anchor,index);i<=Math.max(anchor,index);i++){
+  const job=archiveState.jobs[i];
+  if(!job)continue;
+  if(checked)archiveState.selectedIds.add(job.id);else archiveState.selectedIds.delete(job.id);
+ }
+ archiveState.lastClickedIndex=index;
+ syncArchiveSelectionUI();
+}
+
+function clearArchiveSelection(){
+ archiveState.selectedIds.clear();
+ archiveState.selectAllMatching=false;
+ archiveState.lastClickedIndex=-1;
+ syncArchiveSelectionUI();
+}
+
+function archiveBulkSelector(){
+ if(!archiveState.selectAllMatching)return{job_ids:[...archiveState.selectedIds]};
+ const filter={};
+ if(archiveState.profile)filter.profile=archiveState.profile;
+ if(archiveState.status&&archiveState.status!=="all")filter.status=archiveState.status;
+ if(archiveState.q)filter.q=archiveState.q;
+ if(archiveState.pinned)filter.pinned=true;
+ return{filter};
+}
+
+async function bulkDownloadArchive(){
+ const selector=archiveBulkSelector();
+ try{
+  const plan=await api("/_gate/archive/download",{method:"POST",body:JSON.stringify(Object.assign({},selector,{dry_run:true}))});
+  if(!plan.file_count){showToast(t("archive_download_none"));return;}
+  showToast(t("archive_download_starting",{files:plan.file_count,size:formatBytes(plan.total_bytes)}));
+  $("arch-dl-payload").value=JSON.stringify(selector);
+  $("arch-dl-form").submit();
+ }catch(e){
+  showToast(e.message);
+ }
+}
+
+let archiveBulkDeletePlan=null;
+
+function bulkDeleteTargetIds(){
+ const plan=archiveBulkDeletePlan;
+ if(!plan)return[];
+ return $("arch-bulk-del-pinned").checked?plan.ids.concat(plan.pinned_ids):plan.ids;
+}
+
+function renderBulkDeleteDialog(){
+ const plan=archiveBulkDeletePlan;
+ const n=bulkDeleteTargetIds().length;
+ $("arch-bulk-del-title").textContent=t("archive_bulk_del_title");
+ $("arch-bulk-del-msg").textContent=n?t("archive_bulk_del_msg",{n}):t("archive_bulk_del_nothing");
+ const skip=$("arch-bulk-del-skip");
+ skip.hidden=!plan.skipped_active;
+ skip.textContent=t("archive_bulk_del_skipped",{n:plan.skipped_active});
+ $("arch-bulk-del-pinned-wrap").hidden=!plan.pinned_ids.length;
+ $("arch-bulk-del-pinned-lbl").textContent=t("archive_bulk_del_pinned",{n:plan.pinned_ids.length});
+ $("arch-bulk-del-cancel").textContent=t("archive_bulk_del_cancel");
+ const confirmBtn=$("arch-bulk-del-confirm");
+ confirmBtn.textContent=t("archive_bulk_del_confirm");
+ confirmBtn.disabled=!n;
+}
+
+async function bulkDeleteArchive(){
+ try{
+  archiveBulkDeletePlan=await api("/_gate/jobs/bulk-delete",{method:"POST",body:JSON.stringify(Object.assign({},archiveBulkSelector(),{dry_run:true}))});
+ }catch(e){
+  showToast(e.message);
+  return;
+ }
+ $("arch-bulk-del-pinned").checked=archiveState.pinned;
+ renderBulkDeleteDialog();
+ bulkDelModal.showModal();
+}
+
+async function confirmBulkDelete(){
+ const ids=bulkDeleteTargetIds();
+ const includePinned=$("arch-bulk-del-pinned").checked;
+ bulkDelModal.close();
+ archiveBulkDeletePlan=null;
+ if(!ids.length)return;
+ try{
+  const res=await api("/_gate/jobs/bulk-delete",{method:"POST",body:JSON.stringify({job_ids:ids,include_pinned:includePinned,delete_files:true})});
+  clearArchiveSelection();
+  showToast(t("archive_bulk_deleted",{n:res.deleted}));
+ }catch(e){
+  showToast(e.message);
+ }
+ refreshArchiveAll();
 }
 
 async function deleteJobItem(jobId){
@@ -2573,17 +2793,37 @@ let archSearchTimer=null;
 if($("arch-search"))$("arch-search").addEventListener("input",e=>{
  archiveState.q=e.target.value.trim();
  if(archSearchTimer)clearTimeout(archSearchTimer);
- archSearchTimer=setTimeout(()=>loadArchiveJobs(),250);
+ archSearchTimer=setTimeout(()=>{clearArchiveSelection();loadArchiveJobs();},250);
 });
 if($("arch-status-select"))$("arch-status-select").addEventListener("change",e=>{
  archiveState.status=e.target.value||"all";
+ clearArchiveSelection();
  loadArchiveJobs();
 });
 if($("arch-pinned-toggle"))$("arch-pinned-toggle").onclick=(e)=>{
  archiveState.pinned=!archiveState.pinned;
  e.currentTarget.setAttribute("aria-pressed",String(archiveState.pinned));
+ clearArchiveSelection();
  loadArchiveJobs();
 };
+if($("arch-select-all"))$("arch-select-all").onchange=(e)=>{
+ archiveState.selectAllMatching=false;
+ for(const j of archiveState.jobs){
+  if(e.target.checked)archiveState.selectedIds.add(j.id);else archiveState.selectedIds.delete(j.id);
+ }
+ archiveState.lastClickedIndex=-1;
+ syncArchiveSelectionUI();
+};
+if($("arch-sel-matching-btn"))$("arch-sel-matching-btn").onclick=()=>{
+ archiveState.selectAllMatching=true;
+ syncArchiveSelectionUI();
+};
+if($("arch-sel-clear-btn"))$("arch-sel-clear-btn").onclick=clearArchiveSelection;
+if($("arch-bulk-download-btn"))$("arch-bulk-download-btn").onclick=bulkDownloadArchive;
+if($("arch-bulk-delete-btn"))$("arch-bulk-delete-btn").onclick=bulkDeleteArchive;
+if($("arch-bulk-del-pinned"))$("arch-bulk-del-pinned").onchange=renderBulkDeleteDialog;
+if($("arch-bulk-del-confirm"))$("arch-bulk-del-confirm").onclick=confirmBulkDelete;
+if($("arch-bulk-del-cancel"))$("arch-bulk-del-cancel").onclick=()=>bulkDelModal.close();
 if($("lb-prev"))$("lb-prev").onclick=()=>{
  const outs=getJobOutputs(archiveState.lbJob);
  if(!outs.length)return;

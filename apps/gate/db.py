@@ -729,6 +729,37 @@ class GateDB:
             row = conn.execute(f"SELECT COUNT(*) AS cnt FROM jobs {where}", tuple(args)).fetchone()
             return int(row["cnt"]) if row else 0
 
+    def get_jobs_by_ids(self, job_ids: list[str]) -> list[dict[str, Any]]:
+        unique_ids = list(dict.fromkeys(job_ids))
+        if not unique_ids:
+            return []
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs WHERE id IN ({placeholders}) ORDER BY created_at DESC",
+                tuple(unique_ids),
+            ).fetchall()
+            jobs = [self._job_row_to_dict(r, include_prompt=False) for r in rows]
+            self._attach_job_assets(conn, jobs)
+            return jobs
+
+    def list_matching_job_ids(
+        self,
+        *,
+        profile: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        pinned: bool | None = None,
+        limit: int = 5000,
+    ) -> list[str]:
+        where, args = self._build_job_filters(profile=profile, status=status, q=q, pinned=pinned)
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT id FROM jobs {where} ORDER BY created_at DESC LIMIT ?",
+                (*args, int(limit)),
+            ).fetchall()
+            return [r["id"] for r in rows]
+
     _UNSET: Any = object()
 
     def update_job_status(

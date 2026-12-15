@@ -43,6 +43,7 @@ _SAMPLER_NODES = {
 }
 _NEGATIVE_HINTS = ("worst quality", "bad anatomy", "low quality", "jpeg artifact", "watermark")
 _MAX_THUMB_CAPTURE_BYTES = 20 * 1024 * 1024
+TERMINAL_STATUSES = frozenset({"completed", "failed", "canceled", "interrupted"})
 
 
 def _canonical_uuid(raw: str | None = None) -> str:
@@ -240,6 +241,7 @@ class JobManager:
         self._backup_lock = asyncio.Lock()
         self._sync_lock = asyncio.Lock()
         self._cleanup_tasks: set[asyncio.Task[Any]] = set()
+        self._storage_sem = asyncio.Semaphore(4)
         self._backup_task: asyncio.Task | None = None
         self._db_dirty: bool = False
         self._stopped: bool = False
@@ -761,11 +763,12 @@ class JobManager:
         job_prefixes: list[str],
         prompt_ids: list[str],
     ) -> None:
+        async def _delete_blob(asset: dict[str, Any]) -> bool:
+            async with self._storage_sem:
+                return await self.store.delete_blob(asset["storage_key"], asset.get("remote_id", ""))
+
         if unshared_assets:
-            results = await asyncio.gather(
-                *(self.store.delete_blob(a["storage_key"], a.get("remote_id", "")) for a in unshared_assets),
-                return_exceptions=True,
-            )
+            results = await asyncio.gather(*(_delete_blob(a) for a in unshared_assets), return_exceptions=True)
             for asset, res in zip(unshared_assets, results):
                 if isinstance(res, Exception):
                     log.warning("failed to delete blob %s: %s", asset.get("storage_key"), res)
@@ -773,7 +776,8 @@ class JobManager:
         if callable(delete_job_dir):
             for prefix in job_prefixes:
                 try:
-                    await delete_job_dir(prefix)
+                    async with self._storage_sem:
+                        await delete_job_dir(prefix)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("failed to delete job dir %s: %s", prefix, exc)
         if prompt_ids and self.session.machine.state == State.READY and self.proxy.backend:
@@ -797,9 +801,85 @@ class JobManager:
         # a canceled job stays the active one until _execute_job finishes archiving it
         if job["status"] in ("running", "archiving") or job_id == self._active_job_id:
             return "active"
+        record = self._delete_job_record(job_id, delete_files)
+        if record is None:
+            return "not_found"
+        self.mark_db_dirty()
+        self.session.bus.publish("job", {"event": "deleted", "id": job_id, "queue": self.active_queue_summary()})
+        self._schedule_cleanup(*record)
+        return "deleted"
+
+    async def bulk_delete_jobs(
+        self,
+        job_ids: list[str],
+        *,
+        delete_files: bool = True,
+        include_pinned: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        jobs = self.db.get_jobs_by_ids(job_ids)
+        not_found = len(set(job_ids)) - len(jobs)
+        deletable: list[str] = []
+        pinned: list[str] = []
+        skipped_active = 0
+        for job in jobs:
+            if job["status"] not in TERMINAL_STATUSES or job["id"] == self._active_job_id:
+                skipped_active += 1
+            elif job.get("pinned"):
+                pinned.append(job["id"])
+            else:
+                deletable.append(job["id"])
+        if include_pinned:
+            deletable += pinned
+        if dry_run:
+            return {"ids": deletable, "pinned_ids": pinned, "skipped_active": skipped_active, "not_found": not_found}
+
+        deleted_ids: list[str] = []
+        unshared: list[dict[str, Any]] = []
+        job_prefixes: list[str] = []
+        prompt_ids: list[str] = []
+        for position, job_id in enumerate(deletable):
+            if position and position % 50 == 0:
+                await asyncio.sleep(0)
+            # Re-check with no await before the delete: queue auto-retry can dispatch an interrupted job.
+            current = self.db.get_job(job_id, include_prompt=False)
+            if current is None:
+                not_found += 1
+                continue
+            if current["status"] not in TERMINAL_STATUSES or job_id == self._active_job_id:
+                skipped_active += 1
+                continue
+            record = self._delete_job_record(job_id, delete_files)
+            if record is None:
+                not_found += 1
+                continue
+            deleted_ids.append(job_id)
+            unshared += record[0]
+            job_prefixes += record[1]
+            prompt_ids += record[2]
+        if deleted_ids:
+            self.mark_db_dirty()
+            self.session.bus.publish("job", {
+                "event": "bulk_deleted",
+                "ids": deleted_ids,
+                "count": len(deleted_ids),
+                "queue": self.active_queue_summary(),
+            })
+            self._schedule_cleanup(unshared, job_prefixes, prompt_ids)
+        return {
+            "deleted": len(deleted_ids),
+            "ids": deleted_ids,
+            "skipped_pinned": 0 if include_pinned else len(pinned),
+            "skipped_active": skipped_active,
+            "not_found": not_found,
+        }
+
+    def _delete_job_record(
+        self, job_id: str, delete_files: bool
+    ) -> tuple[list[dict[str, Any]], list[str], list[str]] | None:
         res = self.db.delete_job(job_id, delete_unshared_outputs=delete_files)
         if not res:
-            return "not_found"
+            return None
         unshared = list(res.get("unshared_assets") or [])
         prompt_ids = list(res.get("prompt_ids") or [])
         job_prefixes: list[str] = []
@@ -828,19 +908,16 @@ class JobManager:
                     if prefix not in seen_prefixes:
                         seen_prefixes.add(prefix)
                         job_prefixes.append(prefix)
-        self.mark_db_dirty()
-        self.session.bus.publish("job", {"event": "deleted", "id": job_id, "queue": self.active_queue_summary()})
-        if (delete_files and (unshared or job_prefixes)) or prompt_ids:
-            task = asyncio.create_task(
-                self._cleanup_deleted_job(
-                    unshared if delete_files else [],
-                    job_prefixes if delete_files else [],
-                    prompt_ids,
-                )
-            )
-            self._cleanup_tasks.add(task)
-            task.add_done_callback(self._cleanup_tasks.discard)
-        return "deleted"
+        return unshared, job_prefixes, prompt_ids
+
+    def _schedule_cleanup(
+        self, unshared: list[dict[str, Any]], job_prefixes: list[str], prompt_ids: list[str]
+    ) -> None:
+        if not (unshared or job_prefixes or prompt_ids):
+            return
+        task = asyncio.create_task(self._cleanup_deleted_job(unshared, job_prefixes, prompt_ids))
+        self._cleanup_tasks.add(task)
+        task.add_done_callback(self._cleanup_tasks.discard)
 
     # ── Serial 1-in-flight Dispatcher Loop ────────────────────────────────────
     def stop(self) -> None:

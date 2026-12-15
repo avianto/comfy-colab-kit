@@ -101,7 +101,9 @@ All routes require standard Gate authentication (Cloudflare Access JWT or Agent 
 | `POST /_gate/jobs/{job_id}/cancel` | Cancel a queued/interrupted job or interrupt a running job. |
 | `POST /_gate/jobs/{job_id}/pin` | Pin or unpin a job (`{"pinned": true \| false}`). |
 | `DELETE /_gate/jobs/{job_id}` | Delete job record (`?delete_files=1` also deletes unshared output blobs). Returns `409` while the job is running or archiving. |
+| `POST /_gate/jobs/bulk-delete` | Delete many jobs (`application/json` only). Send `{"filter": {...}, "dry_run": true}` or `{"job_ids": [...], "dry_run": true}` to get the deletable `ids`, `pinned_ids` and skipped counts; then send `{"job_ids": [...]}` (filters are refused outside a dry run). Only completed, failed, canceled and interrupted jobs are deleted; pinned jobs need `include_pinned: true`. `delete_files` defaults to `true`. Emits one `bulk_deleted` SSE `job` event. |
 | `GET /_gate/archive/assets/{asset_id}` | Stream archived output (supports HTTP `Range` `206` seeking and `?download=1`). |
 | `GET /_gate/archive/thumbs/{asset_id}` | Serve cached local thumbnail image for a job output asset. |
+| `POST /_gate/archive/download` | Stream the outputs of `{"job_ids": [...]}` or `{"filter": {"profile", "status", "q", "pinned"}}` (up to 5,000 jobs) as one `.zip` with flat file names and a root `manifest.json` (job metadata plus `errors` for files missing from storage). Accepts JSON or a form field `payload` holding JSON. `dry_run: true` returns `job_count`, `file_count` and `total_bytes`; no outputs returns `404 no_outputs`. |
 
 From the CLI, use `ckit jobs [--profile ID] [--status S] [--pinned] [--limit N] [--json]` to inspect jobs directly.

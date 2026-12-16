@@ -37,7 +37,7 @@ ready → switching → (downloading | booting | ready)          failed → allo
 installing|downloading → ready   (setup found ComfyUI already running on a reused VM)
 ```
 
-Billing states (CU accrues): every boot state, `ready`, `switching`, `failed`.
+Billing states (CU accrues): every boot state, `ready`, `switching`, `failed`, but only once a VM is allocated (`active_accelerator` set); a pre-VM `allocating` or `failed` accrues nothing.
 
 ## 🚨 Rules that must not be broken
 

@@ -357,3 +357,108 @@ async def test_probe_failures_with_vm_gone_go_to_sleep(tmp_path):
     colab.live.clear()
     await s.backend_probe_failed(3)
     assert s.machine.state == State.SLEEPING
+
+
+async def test_failed_allocation_accrues_zero_cu(tmp_path):
+    t = [1_000_000.0]
+    class Fail503Colab(FakeColab):
+        async def new(self, name, accelerator, high_mem=False, timeout=180):
+            self.calls.append(f"new:{name}:{accelerator}")
+            t[0] += 180.0
+            raise ColabError("colab new failed (1): Backend returned HTTP 503")
+    s = make(tmp_path, Fail503Colab(), COLAB_ALLOC_RETRIES="2", COLAB_ALLOC_BACKOFF_S="0")
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+    s.ledger.balance = 61.44
+
+    await s.wake(None, by="a@x.com")
+    await wait_for(lambda: s.machine.state == State.FAILED)
+    t[0] += 30.0
+    d = await s.tick()
+    assert d.stop and d.reason == "failed"
+    assert s.machine.state == State.SLEEPING
+    assert sum(s.ledger.per_day.values()) == 0.0
+    assert s.ledger.balance == pytest.approx(61.44)
+
+
+async def test_stop_during_allocating_accrues_zero_cu(tmp_path):
+    t = [1_000_000.0]
+    alloc_entered = asyncio.Event()
+    class HangingAllocColab(FakeColab):
+        async def new(self, name, accelerator, high_mem=False, timeout=180):
+            alloc_entered.set()
+            await asyncio.Event().wait()
+    colab = HangingAllocColab()
+    s = make(tmp_path, colab)
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+
+    await s.wake(None, by="a@x.com")
+    await alloc_entered.wait()
+    t[0] += 120.0
+    await s.tick()
+    t[0] += 120.0
+    await s.stop("user cancelled")
+    assert s.machine.state == State.SLEEPING
+    assert "stop" in colab.calls
+    assert sum(s.ledger.per_day.values()) == 0.0
+
+
+async def test_sleep_gap_and_retry_before_alloc_not_billed(tmp_path):
+    t = [1_000_000.0]
+    attempts = [0]
+    class RetryThenOkColab(FakeColab):
+        async def new(self, name, accelerator, high_mem=False, timeout=180):
+            attempts[0] += 1
+            t[0] += 150.0
+            if attempts[0] == 1:
+                raise ColabError("colab new failed (1): HTTP 503")
+            await super().new(name, accelerator, high_mem=high_mem, timeout=timeout)
+    s = make(tmp_path, RetryThenOkColab(), COLAB_ALLOC_RETRIES="2", COLAB_ALLOC_BACKOFF_S="0")
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+
+    t[0] += 600.0  # sleeping gap before wake, no tick in between
+    await s.wake(None, by="a@x.com")
+    await wait_for(lambda: s.machine.state == State.READY)
+    t[0] += 3600.0
+    await s.stop("done")
+    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+
+
+async def test_post_vm_failure_still_accrues_cu(tmp_path):
+    t = [1_000_000.0]
+    class UploadFailColab(FakeColab):
+        async def upload(self, name, src, dst):
+            t[0] += 1800.0
+            raise ColabError("upload failed")
+    s = make(tmp_path, UploadFailColab())
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+
+    await s.wake(None, by="a@x.com")
+    await wait_for(lambda: s.machine.state == State.FAILED)
+    t[0] += 1800.0
+    await s.stop("cleanup")
+    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+
+
+async def test_reconcile_bills_live_vm_with_undetected_accelerator(tmp_path):
+    t = [1_000_000.0]
+    (tmp_path / "session.json").write_text(json.dumps({
+        "state": "ready", "profile": "tiny", "active_accelerator": "",
+        "session_started": t[0], "since": t[0],
+    }))
+    colab = FakeColab()
+    colab.live.add("comfy")  # listed by `colab sessions`, but no details to detect the GPU from
+    s = make(tmp_path, colab)
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+
+    s.restore()
+    await s.reconcile()
+    assert s.machine.state == State.READY
+    assert s.active_accelerator == "L4"
+    t[0] += 3600.0
+    await s.stop("done")
+    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)

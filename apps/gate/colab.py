@@ -61,6 +61,8 @@ class ColabCLI:
         self.env["PYTHONUNBUFFERED"] = "1"
         # Mitigate google-colab-cli #285 / #279: default 10s HTTP/WS timeout causes false failures on cold kernels
         self.env.setdefault("REQUEST_TIMEOUT", "60")
+        # Session._allocate_vm owns retries, backoff and GPU fallback; nested CLI retries multiply the wait
+        self.env.setdefault("COLAB_CLI_ASSIGN_RETRIES", "0")
 
     async def _run(self, *args: str, stdin: str | None = None, timeout: float = 600) -> str:
         proc = await asyncio.create_subprocess_exec(

@@ -271,10 +271,10 @@ class Session:
         else:
             if not self.active_accelerator:
                 detected, detected_hm = await self._detect_session_specs(self.settings.colab_session_name)
-                if detected:
-                    self.active_accelerator = detected
-                    self.active_high_mem = detected_hm
-                    self.persist()
+                # a live VM must keep billing even when its GPU cannot be detected
+                self.active_accelerator = detected or self.settings.colab_accelerator
+                self.active_high_mem = detected_hm
+                self.persist()
             try:
                 await self.colab.touch_heartbeat(self.settings.colab_session_name)
             except Exception as e:
@@ -581,7 +581,8 @@ class Session:
 
     def _accrue(self) -> None:
         now = self.clock()
-        if self.machine.is_billing:
+        # active_accelerator is set only once Colab has assigned a VM
+        if self.machine.is_billing and self.active_accelerator:
             self.ledger.add((now - self._last_accrual) / 3600 * self._cu_per_hour(), now)
         self._last_accrual = now
 
@@ -807,6 +808,7 @@ class Session:
             allocated_gpu, allocated_high_mem = await self._allocate_vm(name, profile, requested_accelerator)
             self.active_accelerator = allocated_gpu
             self.active_high_mem = allocated_high_mem
+            self._last_accrual = self.clock()
             self.persist()
             self.bus.publish("state", self.status())
             plan = build_plan(profile, self.settings, self.workflows, actual_accelerator=allocated_gpu)

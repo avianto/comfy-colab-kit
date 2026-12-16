@@ -48,6 +48,14 @@ def test_colab_cli_env_defaults_and_high_mem(monkeypatch):
     assert cli2.env["REQUEST_TIMEOUT"] == "90"
 
 
+def test_colab_cli_disables_inner_assign_retries_by_default(monkeypatch):
+    monkeypatch.delenv("COLAB_CLI_ASSIGN_RETRIES", raising=False)
+    assert ColabCLI().env["COLAB_CLI_ASSIGN_RETRIES"] == "0"
+
+    monkeypatch.setenv("COLAB_CLI_ASSIGN_RETRIES", "2")
+    assert ColabCLI().env["COLAB_CLI_ASSIGN_RETRIES"] == "2"
+
+
 async def test_colab_cli_new_passes_high_mem_only_when_supported(monkeypatch):
     calls = []
 

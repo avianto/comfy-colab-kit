@@ -410,7 +410,7 @@ async def test_reconcile_bills_live_vm_with_undetected_accelerator(tmp_path):
     }))
     colab = FakeColab()
     colab.live.add("comfy")  # listed by `colab sessions`, but no details to detect the GPU from
-    s = make(tmp_path, colab)
+    s = make(tmp_path, colab, COLAB_ACCELERATOR="T4")  # the session's profile ("tiny") asks for L4
     s.clock = s.machine.clock = lambda: t[0]
     s._last_accrual = t[0]
 

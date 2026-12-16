@@ -271,8 +271,9 @@ class Session:
         else:
             if not self.active_accelerator:
                 detected, detected_hm = await self._detect_session_specs(self.settings.colab_session_name)
-                # a live VM must keep billing even when its GPU cannot be detected
-                self.active_accelerator = detected or self.settings.colab_accelerator
+                # a live VM must keep billing even when its GPU cannot be detected; assume what its profile asked for
+                profile = self.profiles.get(self.machine.profile or "")
+                self.active_accelerator = detected or (profile and profile.accelerator) or self.settings.colab_accelerator
                 self.active_high_mem = detected_hm
                 self.persist()
             try:

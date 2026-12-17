@@ -69,19 +69,60 @@ def _guess_mime(filename: str, fallback: str = "application/octet-stream") -> st
     return m or fallback
 
 
-def _resolve_linked_text(prompt_dict: dict[str, Any], val: Any, depth: int = 0) -> str:
-    if depth > 4:
+def _resolve_linked_bool(
+    prompt_dict: dict[str, Any],
+    val: Any,
+    depth: int = 0,
+    visited: frozenset[str] = frozenset(),
+) -> bool | None:
+    if depth > 10:
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, list) and len(val) >= 1:
+        ref_id = str(val[0])
+        if ref_id in visited:
+            return None
+        node = prompt_dict.get(ref_id)
+        if isinstance(node, dict):
+            inputs = node.get("inputs") or {}
+            if "value" in inputs:
+                return _resolve_linked_bool(
+                    prompt_dict, inputs["value"], depth + 1, visited | {ref_id}
+                )
+    return None
+
+
+def _resolve_linked_text(
+    prompt_dict: dict[str, Any],
+    val: Any,
+    depth: int = 0,
+    visited: frozenset[str] = frozenset(),
+) -> str:
+    if depth > 10:
         return ""
     if isinstance(val, str):
         return val.strip()
     if isinstance(val, list) and len(val) >= 1:
         ref_id = str(val[0])
+        if ref_id in visited:
+            return ""
+        next_visited = visited | {ref_id}
         node = prompt_dict.get(ref_id)
         if isinstance(node, dict):
             inputs = node.get("inputs") or {}
-            for k in ("value", "text", "string", "prompt"):
+            if "on_false" in inputs or "on_true" in inputs:
+                sw = _resolve_linked_bool(prompt_dict, inputs.get("switch"))
+                branches = ("on_true", "on_false") if sw is True else ("on_false", "on_true")
+                for k in branches:
+                    if k in inputs:
+                        res = _resolve_linked_text(prompt_dict, inputs[k], depth + 1, next_visited)
+                        if res:
+                            return res
+                return ""
+            for k in ("value", "text", "string", "prompt", "source"):
                 if k in inputs:
-                    res = _resolve_linked_text(prompt_dict, inputs[k], depth + 1)
+                    res = _resolve_linked_text(prompt_dict, inputs[k], depth + 1, next_visited)
                     if res:
                         return res
     return ""
@@ -128,9 +169,20 @@ def extract_prompt_text(prompt_dict: dict[str, Any]) -> str:
                                 return txt[:1000]
 
     # 2. Fallback: scan CLIPTextEncode / PrimitiveString / text inputs, skipping obvious negatives
-    candidates: list[str] = []
+    # and nodes wired exclusively into system_prompt / negative_prompt slots.
+    excluded_ids: set[str] = set()
     for node in prompt_dict.values():
         if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs") or {}
+        for k in ("system_prompt", "negative_prompt"):
+            ref = inputs.get(k)
+            if isinstance(ref, list) and ref:
+                excluded_ids.add(str(ref[0]))
+
+    candidates: list[str] = []
+    for nid, node in prompt_dict.items():
+        if str(nid) in excluded_ids or not isinstance(node, dict):
             continue
         ct = str(node.get("class_type") or "").lower()
         inputs = node.get("inputs") or {}

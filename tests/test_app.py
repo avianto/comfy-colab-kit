@@ -246,3 +246,13 @@ async def test_owner_only_control_mode(tmp_path):
         await c.close()
 
 
+def test_linear_mode_selector_matches_comfyui_frontend():
+    overlay_js = (ROOT / "apps/gate/web/overlay.js").read_text()
+    setup_py = (ROOT / "packages/colab/setup.py").read_text()
+    for src in (overlay_js, setup_py):
+        assert '[data-testid="linear-workspace-column"]' in src
+        assert '[data-testid="linear-mobile"]' in src
+        assert '[class*="linear"]' not in src
+
+
+

@@ -21,7 +21,7 @@
   const mount = () => document.body ? document.body.appendChild(pill) : setTimeout(mount, 100); mount();
   const q = (id) => document.getElementById(id);
   const comfy = () => window.app || window.comfyAPI?.app?.app;
-  const linear = () => !!document.querySelector('[data-testid="linear-mode"], .linear-mode, [class*="linear"]');
+  const linear = () => !!document.querySelector('[data-testid="linear-workspace-column"], [data-testid="linear-mobile"], [data-testid="linear-mode"], .linear-mode');
   function findNativeModeButton(wantApp) {
     const targets = wantApp ? ["app", "应用", "linear"] : ["graph", "图形"];
     for (const el of document.querySelectorAll("button, [role='tab'], [role='button']")) {

@@ -371,6 +371,11 @@ class LocalArchiveStore:
         if not path.is_file():
             return False
         path.unlink()
+        if storage_key.lstrip("/").startswith("inputs/"):
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
         return True
 
     async def backup_db(self, db_snapshot_path: Path, meta: dict) -> bool:

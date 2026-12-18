@@ -886,6 +886,30 @@ async def storage_backup_route(request: web.Request) -> web.Response:
     return web.json_response(res, status=200 if res.get("ok") else 502)
 
 
+async def storage_cleanup_inputs_route(request: web.Request) -> web.Response:
+    body: dict[str, Any] = {}
+    if request.can_read_body:
+        raw = await request.read()
+        if raw.strip():
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    return err(400, "bad_request", "request body must be a JSON object")
+                body = parsed
+            except Exception:
+                return err(400, "bad_request", "invalid JSON body")
+    dry_run = bool(body.get("dry_run", False))
+    raw_age = body.get("min_age_s")
+    if raw_age is not None:
+        if isinstance(raw_age, bool) or not isinstance(raw_age, (int, float)) or raw_age < 0:
+            return err(400, "bad_request", "min_age_s must be a non-negative number")
+        min_age_s = float(raw_age)
+    else:
+        min_age_s = 3600.0 if request.app[SESSION].machine.state == State.READY else 0.0
+    res = await request.app[JOBS].cleanup_unused_inputs(min_age_s=min_age_s, dry_run=dry_run)
+    return web.json_response(res)
+
+
 async def archive_profiles_route(request: web.Request) -> web.Response:
     db: GateDB = request.app[DB_KEY]
     profiles = request.app[PROFILES]
@@ -1233,6 +1257,7 @@ def build_app(settings: Settings, colab: ColabRunner | None = None,
     r.add_post("/_gate/extend", extend)
     r.add_get("/_gate/storage/status", storage_status_route)
     r.add_post("/_gate/storage/backup", storage_backup_route)
+    r.add_post("/_gate/storage/cleanup-inputs", storage_cleanup_inputs_route)
     r.add_get("/_gate/archive/profiles", archive_profiles_route)
     r.add_get("/_gate/archive/assets/{asset_id}", archive_asset_route)
     r.add_get("/_gate/archive/thumbs/{asset_id}", archive_thumb_route)
@@ -1275,6 +1300,7 @@ def build_app(settings: Settings, colab: ColabRunner | None = None,
             app[BG] = asyncio.create_task(background(app))
         if run_dispatcher:
             app[DISPATCHER] = asyncio.create_task(job_manager.run())
+            job_manager.schedule_input_cleanup(min_age_s=3600.0)
 
     async def on_cleanup(app: web.Application) -> None:
         if BG in app:
@@ -1286,6 +1312,7 @@ def build_app(settings: Settings, colab: ColabRunner | None = None,
                 await app[DISPATCHER]
             except asyncio.CancelledError:
                 pass
+        await job_manager.wait_cleanup()
         if job_manager.db_dirty:
             try:
                 await job_manager.backup_now()

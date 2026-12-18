@@ -518,9 +518,9 @@ class GateDB:
                 conn.execute(
                     """UPDATE assets
                        SET mime = ?, size_bytes = ?, storage_backend = ?, storage_key = ?,
-                           remote_id = ?, thumb_relpath = ?
+                           remote_id = ?, thumb_relpath = ?, created_at = ?
                        WHERE id = ?""",
-                    (mime, int(size_bytes), storage_backend, storage_key, new_remote, new_thumb, row["id"]),
+                    (mime, int(size_bytes), storage_backend, storage_key, new_remote, new_thumb, now, row["id"]),
                 )
                 updated = conn.execute("SELECT * FROM assets WHERE id = ?", (row["id"],)).fetchone()
                 return self._asset_dict(updated)
@@ -882,22 +882,123 @@ class GateDB:
                 linked = conn.execute(
                     """SELECT a.* FROM job_assets ja
                        JOIN assets a ON a.id = ja.asset_id
-                       WHERE ja.job_id = ? AND ja.role = 'output'""",
+                       WHERE ja.job_id = ?""",
                     (job_id,),
                 ).fetchall()
                 conn.execute("DELETE FROM job_assets WHERE job_id = ?", (job_id,))
+                deleted_rows: list[sqlite3.Row] = []
                 for a in linked:
                     ref = conn.execute(
                         "SELECT 1 FROM job_assets WHERE asset_id = ? LIMIT 1",
                         (a["id"],),
                     ).fetchone()
                     if not ref:
-                        unshared.append(self._asset_dict(a))
                         conn.execute("DELETE FROM assets WHERE id = ?", (a["id"],))
+                        deleted_rows.append(a)
+                seen_keys: set[str] = set()
+                seen_thumbs: set[str] = set()
+                for a in deleted_rows:
+                    d = self._asset_dict(a)
+                    skey = str(d.get("storage_key") or "")
+                    if skey:
+                        if skey in seen_keys or conn.execute(
+                            "SELECT 1 FROM assets WHERE storage_key = ? LIMIT 1", (skey,)
+                        ).fetchone():
+                            d["storage_key"] = ""
+                            d["remote_id"] = ""
+                        else:
+                            seen_keys.add(skey)
+                    trel = str(d.get("thumb_relpath") or "")
+                    if trel:
+                        if trel in seen_thumbs or conn.execute(
+                            "SELECT 1 FROM assets WHERE thumb_relpath = ? LIMIT 1", (trel,)
+                        ).fetchone():
+                            d["thumb_relpath"] = ""
+                        else:
+                            seen_thumbs.add(trel)
+                    if d["storage_key"] or d["remote_id"] or d["thumb_relpath"]:
+                        unshared.append(d)
             else:
                 conn.execute("DELETE FROM job_assets WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             return {"deleted": True, "id": job_id, "unshared_assets": unshared}
+
+    def prune_orphan_input_assets(
+        self, *, older_than_ts: float | None = None, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Find (and unless dry_run, delete) input assets with no job_assets references."""
+        with self._get_conn() as conn:
+            sql = (
+                "SELECT a.* FROM assets a "
+                "WHERE a.kind = 'input' "
+                "AND NOT EXISTS (SELECT 1 FROM job_assets ja WHERE ja.asset_id = a.id)"
+            )
+            params: list[Any] = []
+            if older_than_ts is not None:
+                sql += " AND a.created_at <= ?"
+                params.append(float(older_than_ts))
+            orphan_rows = conn.execute(sql, params).fetchall()
+            orphan_ids = [str(r["id"]) for r in orphan_rows]
+
+            if not dry_run and orphan_ids:
+                placeholders = ",".join("?" for _ in orphan_ids)
+                conn.execute(f"DELETE FROM assets WHERE id IN ({placeholders})", tuple(orphan_ids))
+
+            def _has_surviving(col: str, val: str) -> bool:
+                if dry_run and orphan_ids:
+                    placeholders = ",".join("?" for _ in orphan_ids)
+                    row = conn.execute(
+                        f"SELECT 1 FROM assets WHERE {col} = ? AND id NOT IN ({placeholders}) LIMIT 1",
+                        (val, *orphan_ids),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        f"SELECT 1 FROM assets WHERE {col} = ? LIMIT 1",
+                        (val,),
+                    ).fetchone()
+                return row is not None
+
+            seen_keys: set[str] = set()
+            seen_thumbs: set[str] = set()
+            blobs_to_delete: list[dict[str, Any]] = []
+            thumbs_to_delete: list[str] = []
+            for r in orphan_rows:
+                skey = str(r["storage_key"] or "")
+                if skey and skey not in seen_keys and not _has_surviving("storage_key", skey):
+                    seen_keys.add(skey)
+                    blobs_to_delete.append({
+                        "id": str(r["id"]),
+                        "storage_key": skey,
+                        "remote_id": str(r["remote_id"] or ""),
+                        "size_bytes": int(r["size_bytes"]),
+                        "filename": str(r["filename"] or ""),
+                    })
+                trel = str(r["thumb_relpath"] or "")
+                if trel and trel not in seen_thumbs and not _has_surviving("thumb_relpath", trel):
+                    seen_thumbs.add(trel)
+                    thumbs_to_delete.append(trel)
+
+            if dry_run and orphan_ids:
+                placeholders = ",".join("?" for _ in orphan_ids)
+                surviving_rows = conn.execute(
+                    f"SELECT storage_key, thumb_relpath FROM assets WHERE kind = 'input' AND id NOT IN ({placeholders})",
+                    tuple(orphan_ids),
+                ).fetchall()
+            else:
+                surviving_rows = conn.execute(
+                    "SELECT storage_key, thumb_relpath FROM assets WHERE kind = 'input'"
+                ).fetchall()
+            surviving_input_keys = {str(r["storage_key"]) for r in surviving_rows if r["storage_key"]}
+            surviving_input_thumbs = {str(r["thumb_relpath"]) for r in surviving_rows if r["thumb_relpath"]}
+
+            return {
+                "deleted_ids": orphan_ids,
+                "deleted_rows": len(orphan_ids),
+                "blobs_to_delete": blobs_to_delete,
+                "thumbs_to_delete": thumbs_to_delete,
+                "surviving_input_keys": surviving_input_keys,
+                "surviving_input_thumbs": surviving_input_thumbs,
+            }
 
     def list_pinned_storage_keys(self) -> set[str]:
         with self._get_conn() as conn:

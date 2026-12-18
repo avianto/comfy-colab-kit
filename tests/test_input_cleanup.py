@@ -323,3 +323,24 @@ async def test_storage_cleanup_inputs_route_respects_state_and_dry_run(tmp_path:
         assert jm.db.get_asset(fresh["id"]) is None
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_unused_inputs_dry_run_does_not_double_count_db_orphans(tmp_path: Path) -> None:
+    jm = _local_job_manager(tmp_path)
+    await jm.store_input_bytes("orphan.png", TINY_PNG, "image/png")
+
+    dry = await jm.cleanup_unused_inputs(min_age_s=0.0, dry_run=True)
+    assert dry["deleted_rows"] == 1
+    assert dry["deleted_blobs"] == 1
+    assert dry["deleted_thumbs"] == 1
+    assert dry["stray_files"] == 0
+    assert dry["stray_thumbs"] == 0
+
+    res = await jm.cleanup_unused_inputs(min_age_s=0.0, dry_run=False)
+    assert res["deleted_rows"] == 1
+    assert res["deleted_blobs"] == 1
+    assert res["deleted_thumbs"] == 1
+    assert res["stray_files"] == 0
+    assert res["stray_thumbs"] == 0
+    assert dry["freed_bytes"] == res["freed_bytes"]

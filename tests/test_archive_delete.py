@@ -195,7 +195,31 @@ async def test_gdrive_delete_job_cleans_blob_manifest_and_empty_folder(tmp_path:
                 storage_key=out_meta.storage_key,
                 remote_id=out_meta.remote_id,
             )
+            # Shared input stays untrashed while another job still references it;
+            # unshared input is deleted along with the job's outputs.
+            shared_bytes = b"still-shared-input"
+            shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+            shared_meta = await store.put_input(shared_sha, ".png", shared_bytes, "image/png")
+            shared_asset = db.upsert_input_asset(
+                sha256=shared_meta.sha256,
+                filename="shared.png",
+                mime="image/png",
+                size_bytes=shared_meta.size_bytes,
+                storage_backend=shared_meta.storage_backend,
+                storage_key=shared_meta.storage_key,
+                remote_id=shared_meta.remote_id,
+            )
+            other_job = db.create_job(
+                client_prompt_id=str(uuid.uuid4()),
+                profile_id="tiny",
+                prompt_json={"1": {"class_type": "SaveImage", "inputs": {}}},
+                status="completed",
+                created_at=1765382400.0,
+            )
+            db.link_job_asset(other_job["id"], shared_asset["id"], "input")
+
             db.link_job_asset(job["id"], in_asset["id"], "input")
+            db.link_job_asset(job["id"], shared_asset["id"], "input", idx=1)
             db.link_job_asset(job["id"], out_asset["id"], "output")
 
             assert await jm.delete_job(job["id"], delete_files=True) == "deleted"
@@ -205,8 +229,9 @@ async def test_gdrive_delete_job_cleans_blob_manifest_and_empty_folder(tmp_path:
             assert "vid.mp4" not in active_names
             assert "job.json" not in active_names
             assert job["id"] not in active_names
-            assert in_meta.remote_id in gd._files
-            assert not gd._files[in_meta.remote_id].get("trashed")
+            assert in_meta.remote_id not in gd._files
+            assert shared_meta.remote_id in gd._files
+            assert not gd._files[shared_meta.remote_id].get("trashed")
         finally:
             await jm.wait_cleanup()
             await store.close()

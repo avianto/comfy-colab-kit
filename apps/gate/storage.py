@@ -371,6 +371,11 @@ class LocalArchiveStore:
         if not path.is_file():
             return False
         path.unlink()
+        if storage_key.lstrip("/").startswith("inputs/"):
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
         return True
 
     async def delete_job_dir(self, job_prefix: str) -> bool:

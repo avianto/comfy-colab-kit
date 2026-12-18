@@ -294,6 +294,7 @@ class JobManager:
         self._sync_lock = asyncio.Lock()
         self._cleanup_tasks: set[asyncio.Task[Any]] = set()
         self._storage_sem = asyncio.Semaphore(4)
+        self._input_cleanup_lock = asyncio.Lock()
         self._backup_task: asyncio.Task | None = None
         self._db_dirty: bool = False
         self._stopped: bool = False
@@ -316,6 +317,7 @@ class JobManager:
             if cnt > 0:
                 self.mark_db_dirty()
                 self.session.bus.publish("job", {"event": "interrupted", "count": cnt})
+            self.schedule_input_cleanup(min_age_s=3600.0)
         elif ev.state == State.READY:
             self._vm_uploaded_files.clear()
             self._filename_aliases.clear()
@@ -816,6 +818,8 @@ class JobManager:
         prompt_ids: list[str],
     ) -> None:
         async def _delete_blob(asset: dict[str, Any]) -> bool:
+            if not (asset.get("storage_key") or asset.get("remote_id")):
+                return False
             async with self._storage_sem:
                 return await self.store.delete_blob(asset["storage_key"], asset.get("remote_id", ""))
 
@@ -937,7 +941,11 @@ class JobManager:
         job_prefixes: list[str] = []
         if delete_files:
             seen_prefixes: set[str] = set()
+            removed_ids: set[str] = set()
             for asset in unshared:
+                aid = str(asset.get("id") or "")
+                if aid:
+                    removed_ids.add(aid)
                 thumb_rel = asset.get("thumb_relpath") or ""
                 if thumb_rel:
                     try:
@@ -950,6 +958,8 @@ class JobManager:
                     if parent and parent not in seen_prefixes:
                         seen_prefixes.add(parent)
                         job_prefixes.append(parent)
+            if removed_ids:
+                self._filename_aliases = {k: v for k, v in self._filename_aliases.items() if v not in removed_ids}
             prof_seg = _safe_segment(str(res.get("profile_id") or ""), "default")
             job_seg = _safe_segment(job_id, "job")
             # _archive_outputs names the month folder after started_at
@@ -968,6 +978,151 @@ class JobManager:
         if not (unshared or job_prefixes or prompt_ids):
             return
         task = asyncio.create_task(self._cleanup_deleted_job(unshared, job_prefixes, prompt_ids))
+        self._cleanup_tasks.add(task)
+        task.add_done_callback(self._cleanup_tasks.discard)
+
+    async def cleanup_unused_inputs(
+        self, *, min_age_s: float = 3600.0, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Remove unreferenced input assets, their blobs/thumbnails, and stray input files."""
+        async with self._input_cleanup_lock:
+            now = self.session.clock()
+            age = max(0.0, float(min_age_s))
+            cutoff = (now - age) if age > 0 else None
+            db_res = self.db.prune_orphan_input_assets(older_than_ts=cutoff, dry_run=dry_run)
+
+            deleted_blobs = 0
+            deleted_thumbs = 0
+            freed_bytes = 0
+
+            for b in db_res["blobs_to_delete"]:
+                sz = int(b.get("size_bytes") or 0)
+                if dry_run:
+                    deleted_blobs += 1
+                    freed_bytes += sz
+                    continue
+                try:
+                    async with self._storage_sem:
+                        await self.store.delete_blob(b["storage_key"], b.get("remote_id", ""))
+                    deleted_blobs += 1
+                    freed_bytes += sz
+                except Exception as e:  # noqa: BLE001
+                    log.warning("failed to delete orphan input blob %s: %s", b.get("storage_key"), e)
+
+            for trel in db_res["thumbs_to_delete"]:
+                tpath = self.thumbs_dir / trel
+                if tpath.is_file():
+                    try:
+                        freed_bytes += tpath.stat().st_size
+                    except OSError:
+                        pass
+                    deleted_thumbs += 1
+                    if not dry_run:
+                        tpath.unlink(missing_ok=True)
+
+            if not dry_run and db_res["deleted_ids"]:
+                removed_ids = set(db_res["deleted_ids"])
+                self._filename_aliases = {k: v for k, v in self._filename_aliases.items() if v not in removed_ids}
+
+            store_root = getattr(self.store, "archive_dir", None) or getattr(self.store, "cache_dir", None)
+            ref_keys = db_res["surviving_input_keys"]
+            ref_thumbs = db_res["surviving_input_thumbs"]
+
+            def _sweep_stray() -> tuple[int, int, int]:
+                s_files = 0
+                s_thumbs = 0
+                s_bytes = 0
+                if store_root:
+                    root_path = Path(store_root)
+                    inputs_dir = root_path / "inputs"
+                    if inputs_dir.is_dir():
+                        for p in list(inputs_dir.rglob("*")):
+                            if not p.is_file() or p.name.startswith(".tmp-"):
+                                continue
+                            rel = p.relative_to(root_path).as_posix()
+                            if rel in ref_keys:
+                                continue
+                            try:
+                                st = p.stat()
+                            except OSError:
+                                continue
+                            if cutoff is not None and st.st_mtime > cutoff:
+                                continue
+                            s_files += 1
+                            s_bytes += st.st_size
+                            if not dry_run:
+                                try:
+                                    p.unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+                        if not dry_run:
+                            for sub in list(inputs_dir.iterdir()):
+                                if sub.is_dir():
+                                    try:
+                                        sub.rmdir()
+                                    except OSError:
+                                        pass
+                thumbs_inputs = self.thumbs_dir / "_inputs"
+                if thumbs_inputs.is_dir():
+                    for p in list(thumbs_inputs.iterdir()):
+                        if not p.is_file() or p.name.startswith(".tmp-"):
+                            continue
+                        rel = f"_inputs/{p.name}"
+                        if rel in ref_thumbs:
+                            continue
+                        try:
+                            st = p.stat()
+                        except OSError:
+                            continue
+                        if cutoff is not None and st.st_mtime > cutoff:
+                            continue
+                        s_thumbs += 1
+                        s_bytes += st.st_size
+                        if not dry_run:
+                            try:
+                                p.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                return s_files, s_thumbs, s_bytes
+
+            stray_files, stray_thumbs, stray_bytes = await asyncio.to_thread(_sweep_stray)
+            freed_bytes += stray_bytes
+
+            if not dry_run and db_res["deleted_rows"] > 0:
+                self.mark_db_dirty()
+
+            return {
+                "ok": True,
+                "dry_run": bool(dry_run),
+                "min_age_s": age,
+                "deleted_rows": int(db_res["deleted_rows"]),
+                "deleted_blobs": deleted_blobs,
+                "deleted_thumbs": deleted_thumbs,
+                "stray_files": stray_files,
+                "stray_thumbs": stray_thumbs,
+                "freed_bytes": freed_bytes,
+            }
+
+    def schedule_input_cleanup(self, min_age_s: float = 3600.0) -> None:
+        if self._stopped:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def _run() -> None:
+            try:
+                res = await self.cleanup_unused_inputs(min_age_s=min_age_s, dry_run=False)
+                if res["deleted_rows"] or res["stray_files"] or res["stray_thumbs"]:
+                    log.info(
+                        "input cleanup swept %d rows, %d blobs, %d stray files (%d bytes)",
+                        res["deleted_rows"], res["deleted_blobs"], res["stray_files"], res["freed_bytes"],
+                    )
+            except Exception as e:  # noqa: BLE001
+                log.warning("background input cleanup failed: %s", e)
+
+        task = loop.create_task(_run())
         self._cleanup_tasks.add(task)
         task.add_done_callback(self._cleanup_tasks.discard)
 

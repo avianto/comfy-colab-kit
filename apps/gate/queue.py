@@ -815,8 +815,11 @@ class JobManager:
                 self._filename_aliases = {k: v for k, v in self._filename_aliases.items() if v not in removed_ids}
 
             store_root = getattr(self.store, "archive_dir", None) or getattr(self.store, "cache_dir", None)
-            ref_keys = db_res["surviving_input_keys"]
-            ref_thumbs = db_res["surviving_input_thumbs"]
+            handled_keys = set(db_res["surviving_input_keys"])
+            handled_thumbs = set(db_res["surviving_input_thumbs"])
+            if dry_run:
+                handled_keys.update(b["storage_key"] for b in db_res["blobs_to_delete"] if b.get("storage_key"))
+                handled_thumbs.update(db_res["thumbs_to_delete"])
 
             def _sweep_stray() -> tuple[int, int, int]:
                 s_files = 0
@@ -830,7 +833,7 @@ class JobManager:
                             if not p.is_file() or p.name.startswith(".tmp-"):
                                 continue
                             rel = p.relative_to(root_path).as_posix()
-                            if rel in ref_keys:
+                            if rel in handled_keys:
                                 continue
                             try:
                                 st = p.stat()
@@ -858,7 +861,7 @@ class JobManager:
                         if not p.is_file() or p.name.startswith(".tmp-"):
                             continue
                         rel = f"_inputs/{p.name}"
-                        if rel in ref_thumbs:
+                        if rel in handled_thumbs:
                             continue
                         try:
                             st = p.stat()

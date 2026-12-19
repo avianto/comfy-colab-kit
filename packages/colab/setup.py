@@ -294,6 +294,8 @@ HF_TMP = "/content/hf"
 STORE_ROOT = None   # set to a RAM tmpfs root when the RAM model store is active
 STALL_S = int(os.environ.get("KIT_STALL_S", "30"))
 RETRYABLE = re.compile(r"429|Too Many|\b5\d\d\b|timed out|Timeout|Connection|reset by peer")
+# checked first: RETRYABLE also matches traceback line numbers such as "line 521"
+MISSING_FILE = re.compile(r"HTTP Error 404|404 Client Error")
 
 
 def mem_available():
@@ -513,7 +515,7 @@ class Downloads:
             attempt += 1
             if stalled:
                 self.restarts += 1
-            if attempt >= 8 or (not stalled and not RETRYABLE.search(text)):
+            if attempt >= 8 or (not stalled and (MISSING_FILE.search(text) or not RETRYABLE.search(text))):
                 raise RuntimeError(text[-300:] or f"exit {p.returncode}")
             wait = 2 if stalled else min(120, 10 * 2 ** (attempt - 1))
             if not stalled:

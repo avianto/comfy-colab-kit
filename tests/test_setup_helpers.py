@@ -156,6 +156,44 @@ p = os.path.join(d, 'a.bin'); open(p, 'wb').write(b'x' * 1000); print(p)
     assert p["bytes_total"] == 1000 and p["core_done"] is True
 
 
+FAILING_DOWNLOAD = r"""
+import os, sys
+d = sys.argv[4]; os.makedirs(d, exist_ok=True)
+tries = d + '.tries'
+open(tries, 'a').write('x')
+if os.path.getsize(tries) < {succeed_on}:
+    print('  File "urllib/request.py", line 521, in open'); print({error!r}); sys.exit(1)
+p = os.path.join(d, 'a.bin'); open(p, 'wb').write(b'x' * 1000); print(p)
+"""
+
+
+def _skip_waits(monkeypatch):
+    real_sleep = setup.time.sleep
+    monkeypatch.setattr(setup.time, "sleep", lambda seconds: real_sleep(min(seconds, 0.05)))
+
+
+def test_missing_file_fails_without_retry(tmp_path, monkeypatch):
+    # traceback line numbers such as 521 must not make a 404 look like a server error
+    script = FAILING_DOWNLOAD.format(succeed_on=99, error="urllib.error.HTTPError: HTTP Error 404: Not Found")
+    dl = setup.Downloads(_fake_models(tmp_path, monkeypatch, script), 2, busy=lambda: False)
+    _skip_waits(monkeypatch)
+    dl.start()
+    with pytest.raises(RuntimeError, match="404"):
+        dl.wait(["a"])
+    assert [p.stat().st_size for p in tmp_path.rglob("*.tries")] == [1]
+
+
+@pytest.mark.parametrize("error", ["urllib.error.HTTPError: HTTP Error 503: Service Unavailable",
+                                   "http.client.RemoteDisconnected: Remote end closed connection without response"])
+def test_transient_error_is_retried(tmp_path, monkeypatch, error):
+    script = FAILING_DOWNLOAD.format(succeed_on=2, error=error)
+    dl = setup.Downloads(_fake_models(tmp_path, monkeypatch, script), 2, busy=lambda: False)
+    _skip_waits(monkeypatch)
+    dl.start()
+    dl.wait(["a"])
+    assert dl.files_done == 1
+
+
 def test_prepare_controlnet_workflow_attaches_ref_image():
     import yaml
 

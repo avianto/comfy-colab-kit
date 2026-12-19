@@ -27,7 +27,7 @@ class ColabRunner(Protocol):
     async def upload(self, name: str, src: str, dst: str) -> None: ...
     def exec_stream(self, name: str, code: str, timeout_s: int) -> AsyncIterator[str]: ...
     async def stop(self, name: str) -> None: ...
-    async def ccu_info(self) -> float | None: ...
+    async def ccu_info(self) -> tuple[float | None, float | None] | None: ...
     async def wait_for_kernel(self, name: str, attempts: int = 5) -> bool:
         """Wait until the kernel answers an exec.
 
@@ -160,12 +160,12 @@ class ColabCLI:
                 return
             raise
 
-    async def ccu_info(self) -> float | None:
+    async def ccu_info(self) -> tuple[float | None, float | None] | None:
         try:
             out = await self._run("usage", timeout=60)
         except ColabError:
             return None
-        return parse_ccu_balance(out)
+        return parse_ccu_balance(out), parse_ccu_rate(out)
 
     async def wait_for_kernel(self, name: str, attempts: int = 5) -> bool:
         """Wait until the kernel answers an exec.
@@ -284,3 +284,9 @@ def parse_ccu_balance(text: str) -> float | None:
         pass
     m = re.search(r"(balance|remaining)[^0-9]*([0-9]+(?:\.[0-9]+)?)", text, re.I)
     return float(m.group(2)) if m else None
+
+
+def parse_ccu_rate(text: str) -> float | None:
+    """CU per hour from the same output: JSON `consumptionRateHourly` or a 'Usage rate: 2.73/hr' line."""
+    m = re.search(r"(?:consumptionRateHourly|usage rate)[^0-9]*([0-9]+(?:\.[0-9]+)?)", text, re.I)
+    return float(m.group(1)) if m else None

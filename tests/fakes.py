@@ -16,6 +16,7 @@ class FakeColab:
         self.new_delay = new_delay
         self.exec_gate = exec_gate
         self.exec_code = ""
+        self.usage: tuple[float | None, float | None] | None = None  # (balance, CU per hour)
 
     async def sessions(self):
         self.calls.append("sessions")
@@ -53,7 +54,7 @@ class FakeColab:
         self.live.discard(name)
 
     async def ccu_info(self):
-        return None
+        return self.usage
 
     async def touch_heartbeat(self, name: str) -> bool:
         self.calls.append("touch_heartbeat")

@@ -349,7 +349,7 @@ def upload_reference_image(gateway_url: str, token: str, file_path: str) -> str:
 
 ### Owner 处理机器策略
 - **具备全部权限**：`owner === true` 的用户具备机器唤醒、关机（Stop）、切换模型（Switch）和延期（Extend）权限。
-- **成本与算力意识**：Colab L4 GPU 按计算单元 (CU) 计费（约 1.71 CU/小时）。
+- **成本与算力意识**：Colab L4 GPU 按计算单元 (CU) 计费（约 2.73 CU/小时）。
 - **生成完成后的处理**：
   - 当一轮生图全部完成，且用户明确表示“好了/完成了/暂时不需要生图”时，Agent 应**主动询问或执行关机**（调用 `gate_stop` 或相对路径 `POST /_gate/stop`），释放 GPU 算力。
   - 避免让 GPU 机器长时间处于空转状态。
@@ -366,7 +366,7 @@ def upload_reference_image(gateway_url: str, token: str, file_path: str) -> str:
   "today": 1.27,      // 今日消耗 CU
   "month": 11.0,      // 本月累计 CU
   "balance": 22.86,   // 剩余可用 CU
-  "per_hour": 1.71    // 每小时扣除速率
+  "per_hour": 2.73    // 每小时扣除速率
 }
 ```
 - **生图汇报**：生成结束后，Agent 可在回复中附带当前 CU 余额，例如：“本次绘画已完成，当前 GPU 算力余额为 22.86 CU。”

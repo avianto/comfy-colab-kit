@@ -84,7 +84,7 @@ All routes except `GET /_gate/healthz`, `GET /robots.txt`, and `GET /_gate/stati
     "today": 0.4,
     "month": 12.1,
     "balance": 88.0,
-    "per_hour": 1.71
+    "per_hour": 2.73
   },
   "progress": {
     "stage": "download",

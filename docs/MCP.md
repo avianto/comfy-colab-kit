@@ -180,5 +180,5 @@ For tasks requiring a reference image (e.g. style transfer, character preservati
 
 1. **Check Status First**: Always call `gate_status` before initiating generation. If the machine is asleep, invoke `gate_wake` and wait until `state == "ready"`.
 2. **Prefer High-Level Tools**: For standard image creation, prefer `gate_txt2img`. It automatically applies optimal presets (`Fast alt`), dimensions, and anti-banding LoRAs.
-3. **Be Cost-Conscious (Owner Stop Rule)**: Colab L4 GPU consumes Compute Units (~1.71 CU/hour). When a multi-image task is finished and the user confirms they are done, the agent should call `gate_stop` to spin down the VM.
+3. **Be Cost-Conscious (Owner Stop Rule)**: Colab L4 GPU consumes Compute Units (~2.73 CU/hour). When a multi-image task is finished and the user confirms they are done, the agent should call `gate_stop` to spin down the VM.
 4. **Report CU Balance**: Include the remaining balance in your completion summary (e.g. *"Image generated successfully. Remaining GPU budget: 22.86 CU."*). Warn the user if `balance < 2.0`.

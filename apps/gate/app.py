@@ -1182,9 +1182,7 @@ async def background(app: web.Application) -> None:
                         await s.colab.stop(settings.colab_session_name)
                 elif s.machine.is_billing and not s.boot_task_running():
                     await s.reconcile()
-                bal = await s.colab.ccu_info()
-                if bal is not None:
-                    s.ledger.balance = bal
+                await s.refresh_usage()
         except ColabError as e:
             log.warning("background: %s", e)
         except Exception:  # noqa: BLE001

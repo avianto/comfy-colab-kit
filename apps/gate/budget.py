@@ -1,5 +1,5 @@
 """Compute-unit (CU) ledger. Colab bills per wall-clock hour while a VM is
-assigned; we estimate usage as hours * CU_PER_HOUR and persist per-day totals.
+assigned; we accrue hours * the rate Colab reports (CU_PER_HOUR until then) and persist per-day totals.
 `ccu-info` from the colab CLI (when parseable) overrides the balance."""
 from __future__ import annotations
 

@@ -124,9 +124,9 @@ def test_config_resilience_defaults_and_cu_rates():
     assert s.colab_alloc_backoff_s == 15.0
     assert s.cu_rates_by_gpu == DEFAULT_CU_RATES
     assert s.cu_rate_for("T4") == 1.15
-    assert s.cu_rate_for("L4") == 1.71
+    assert s.cu_rate_for("L4") == 2.73
     assert s.cu_rate_for("A100", high_mem=False) == 5.4
-    assert s.cu_rate_for("A100", high_mem=True) == 7.2
+    assert s.cu_rate_for("A100", high_mem=True) == 13.1
     assert s.cu_rate_for("G4") == 9.4
     assert s.cu_rate_for("H100") == 18.0
 
@@ -262,7 +262,7 @@ async def test_session_fallback_chain_and_l4_plan_and_cu(tmp_path):
     assert colab.calls.count("new:comfy:G4:hm=False") == 2
     assert colab.calls.count("new:comfy:L4:hm=False") == 1
     assert sess.status()["accelerator"] == "L4"
-    assert sess.status()["cu"]["per_hour"] == 1.71
+    assert sess.status()["cu"]["per_hour"] == 2.73
     assert any("falling back to G4" in line for line in sess.bus.logs)
     assert any("falling back to L4" in line for line in sess.bus.logs)
 
@@ -270,10 +270,10 @@ async def test_session_fallback_chain_and_l4_plan_and_cu(tmp_path):
     assert [m["id"] for m in uploaded_plans[0]["models"]] == ["dit-triprism-tiny"]
     assert uploaded_plans[0]["models"][0]["core"] is True
 
-    # Verify accrual uses 1.71 for L4 and resets active_accelerator on stop
+    # Verify accrual uses 2.73 for L4 and resets active_accelerator on stop
     t[0] += 3600
     await sess.stop("done")
-    assert sum(sess.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+    assert sum(sess.ledger.per_day.values()) == pytest.approx(2.73, rel=1e-3)
     assert sess.status()["accelerator"] == ""
 
 
@@ -287,12 +287,12 @@ async def test_session_a100_high_mem_cu_and_g4_override(tmp_path):
     await sess.wake("triprism-test")
     await wait_for(lambda: sess.machine.state == State.READY)
     assert sess.status()["accelerator"] == "A100"
-    assert sess.status()["cu"]["per_hour"] == 7.2
+    assert sess.status()["cu"]["per_hour"] == 13.1
     assert colab.new_kwargs[0]["high_mem"] is True
 
     t[0] += 3600
     await sess.stop("done")
-    assert sum(sess.ledger.per_day.values()) == pytest.approx(7.2, rel=1e-3)
+    assert sum(sess.ledger.per_day.values()) == pytest.approx(13.1, rel=1e-3)
 
     # Now force G4 via wake accelerator override
     await sess.wake("triprism-test", accelerator="G4")
@@ -301,7 +301,7 @@ async def test_session_a100_high_mem_cu_and_g4_override(tmp_path):
     assert sess.status()["cu"]["per_hour"] == 9.4
     t[0] += 3600
     await sess.stop("done")
-    assert sum(sess.ledger.per_day.values()) == pytest.approx(7.2 + 9.4, rel=1e-3)
+    assert sum(sess.ledger.per_day.values()) == pytest.approx(13.1 + 9.4, rel=1e-3)
 
 
 async def test_allocation_reconciliation_adopts_vm_after_timeout(tmp_path):
@@ -318,7 +318,7 @@ async def test_allocation_reconciliation_adopts_vm_after_timeout(tmp_path):
     await wait_for(lambda: sess.machine.state == State.READY)
     assert [c for c in colab.calls if c.startswith("new:")] == ["new:comfy:A100"]
     assert sess.status()["accelerator"] == "A100"
-    assert sess.status()["cu"]["per_hour"] == 7.2
+    assert sess.status()["cu"]["per_hour"] == 13.1
 
 
 async def test_fatal_auth_error_stops_immediately_without_retry_or_fallback(tmp_path):

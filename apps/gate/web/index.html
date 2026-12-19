@@ -1300,7 +1300,7 @@ def upload_image(gateway_url, token, image_path):
    - 若 \`you.owner === true\`：你是系统管理员，拥有唤醒 (\`wake\`)、关机 (\`stop\`)、切换模型 (\`switch\`) 的完全权限。
 2. **多卡 CU 算力核查与实时费率感知**:
    - 从 \`GET /_gate/status\` 读取 \`accelerator\`（实际分配的 GPU 档位）以及 \`cu\` 节点（今日消耗、当月消耗、剩余余额 \`balance\` 与当前实时费率 \`per_hour\`）：
-   - 不同 Colab GPU 算力消耗差异极大：**L4 (24G)** 约 \`1.71 CU/h\`，**A100 (40G)** 约 \`5.4 CU/h\`，**A100 (80G high-mem)** 约 \`7.2 CU/h\`，**G4 (RTX PRO 6000 96G)** 约 \`9.4 CU/h\`。
+   - 不同 Colab GPU 算力消耗差异极大：**L4 (24G)** 约 \`2.73 CU/h\`，**A100 (40G)** 约 \`5.4 CU/h\`，**A100 (80G high-mem)** 约 \`13.1 CU/h\`，**G4 (RTX PRO 6000 96G)** 约 \`9.4 CU/h\`。
    - 每次任务完成后，向用户汇报实际运行的 \`accelerator\`、实时 \`cu.per_hour\` 与当前 \`cu.balance\`；若高算力卡（A100/G4）在跑且 \`balance < 10.0\`（或 L4 下 \`balance < 2.0\`），应及时提醒算力余量。
 3. **Owner 关机释放策略**:
    - 按实际分配 GPU 的 \`cu.per_hour\` 持续计费（A100 80G / G4 消耗约为 L4 的 4–5.5 倍）。当生成任务完成且用户表示“已完成/暂时不需要绘图”时，Agent 应**主动询问或立即执行关机**（调用 \`gate_stop\` 或相对路径 \`POST /_gate/stop\`），释放计算单元，避免高费率 GPU 闲置浪费！

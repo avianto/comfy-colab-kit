@@ -11,9 +11,9 @@ from typing import Mapping
 ACTIONS = ("wake", "switch", "stop", "extend")
 DEFAULT_CU_RATES: dict[str, float] = {
     "T4": 1.15,
-    "L4": 1.71,
+    "L4": 2.73,
     "A100": 5.4,
-    "A100_HIGH_MEM": 7.2,
+    "A100_HIGH_MEM": 13.1,
     "G4": 9.4,
     "H100": 18.0,
 }
@@ -103,7 +103,7 @@ class AutoStop:
     daily_cu_budget: float = 12.0
     monthly_cu_budget: float = 150.0
     min_cu_balance: float = 5.0
-    cu_per_hour: float = 1.71
+    cu_per_hour: float = 2.73
     orphan_sweep_min: int = 5
     watchdog_gate_lost_min: int = 20
     wake_on_visit: bool = False
@@ -219,7 +219,7 @@ class Settings:
             daily_cu_budget=_float(env, "DAILY_CU_BUDGET", 12.0),
             monthly_cu_budget=_float(env, "MONTHLY_CU_BUDGET", 150.0),
             min_cu_balance=_float(env, "MIN_CU_BALANCE", 5.0),
-            cu_per_hour=_float(env, "CU_PER_HOUR", 1.71, 0.01),
+            cu_per_hour=_float(env, "CU_PER_HOUR", 2.73, 0.01),
             orphan_sweep_min=_int(env, "ORPHAN_SWEEP_MIN", 5),
             watchdog_gate_lost_min=_int(env, "WATCHDOG_GATE_LOST_MIN", 20),
             wake_on_visit=_bool(env, "WAKE_ON_VISIT", False),

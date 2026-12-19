@@ -95,6 +95,35 @@ async def test_restore_when_vm_gone_goes_to_sleep(tmp_path):
     assert s.machine.state == State.SLEEPING
 
 
+async def test_accrual_uses_the_rate_colab_reports(tmp_path):
+    t = [1_000_000.0]
+    colab = FakeColab()
+    s = make(tmp_path, colab)
+    s.clock = s.machine.clock = lambda: t[0]
+    s._last_accrual = t[0]
+    await s.wake(None, by="a@x.com")
+    await wait_for(lambda: s.machine.state == State.READY)
+    colab.usage = (50.0, 4.0)
+    await s.refresh_usage()
+    assert s.ledger.balance == 50.0 and s.status()["cu"]["per_hour"] == 4.0
+    colab.usage = (49.0, 0.0)  # Colab still reports 0 right after an assignment: keep the known rate
+    await s.refresh_usage()
+    t[0] += 3600
+    await s.stop("test")
+    assert sum(s.ledger.per_day.values()) == pytest.approx(4.0, rel=1e-3)
+
+
+async def test_reported_rate_is_not_applied_to_another_gpu(tmp_path):
+    colab = FakeColab()
+    s = make(tmp_path, colab)
+    await s.wake(None, by="a@x.com")
+    await wait_for(lambda: s.machine.state == State.READY)
+    colab.usage = (50.0, 4.0)
+    await s.refresh_usage()
+    s.active_accelerator = "T4"
+    assert s.status()["cu"]["per_hour"] == 1.15
+
+
 async def test_stop_releases_vm_and_accrues_cu(tmp_path):
     t = [1_000_000.0]
     colab = FakeColab()
@@ -106,7 +135,7 @@ async def test_stop_releases_vm_and_accrues_cu(tmp_path):
     t[0] += 3600
     await s.stop("test")
     assert s.machine.state == State.SLEEPING and "stop" in colab.calls
-    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+    assert sum(s.ledger.per_day.values()) == pytest.approx(2.73, rel=1e-3)
 
 
 async def test_stop_when_vm_already_unassigned_goes_to_sleep(tmp_path):
@@ -423,7 +452,7 @@ async def test_sleep_gap_and_retry_before_alloc_not_billed(tmp_path):
     await wait_for(lambda: s.machine.state == State.READY)
     t[0] += 3600.0
     await s.stop("done")
-    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+    assert sum(s.ledger.per_day.values()) == pytest.approx(2.73, rel=1e-3)
 
 
 async def test_post_vm_failure_still_accrues_cu(tmp_path):
@@ -440,7 +469,7 @@ async def test_post_vm_failure_still_accrues_cu(tmp_path):
     await wait_for(lambda: s.machine.state == State.FAILED)
     t[0] += 1800.0
     await s.stop("cleanup")
-    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+    assert sum(s.ledger.per_day.values()) == pytest.approx(2.73, rel=1e-3)
 
 
 async def test_reconcile_bills_live_vm_with_undetected_accelerator(tmp_path):
@@ -461,4 +490,4 @@ async def test_reconcile_bills_live_vm_with_undetected_accelerator(tmp_path):
     assert s.active_accelerator == "L4"
     t[0] += 3600.0
     await s.stop("done")
-    assert sum(s.ledger.per_day.values()) == pytest.approx(1.71, rel=1e-3)
+    assert sum(s.ledger.per_day.values()) == pytest.approx(2.73, rel=1e-3)

@@ -121,6 +121,6 @@ A tunnel outage longer than about 2 minutes trips the same path; ComfyUI is unre
 ## 📊 Local Compute Unit (CU) Ledger
 
 Compute units accrue continuously from the moment Colab allocates a VM, for as long as the session is in a billing state (`allocating`, `installing`, `downloading`, `booting`, `smoke_testing`, `ready`, `switching`, `failed`). Time spent waiting for an allocation, including failed attempts (for example HTTP 503 when no GPU is available), accrues nothing.
-- The gate updates an on-disk ledger (`data/state/cu_ledger.json`) tracking `today` and `month` usage based on `CU_PER_HOUR` (default: 1.71 for Colab L4).
+- The gate updates an on-disk ledger (`data/state/cu_ledger.json`) tracking `today` and `month` usage at the hourly rate Colab reports for the running VM. Until the first report it uses `CU_PER_HOUR` (default: 2.73 for Colab L4) or the built-in rate of the other GPUs.
 - The background loop queries `colab ccu-info` periodically to refresh the ground-truth Google balance.
 - Live CU metrics are surfaced to viewers on the Wake card and exposed via `GET /_gate/status`.

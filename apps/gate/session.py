@@ -150,6 +150,8 @@ class Session:
         self.workflows: list[str] | None = None
         self.active_accelerator: str = ""
         self.active_high_mem: bool = False
+        #: (accelerator, high_mem) -> CU per hour as last reported by Colab
+        self.reported_cu_rates: dict[tuple[str, bool], float] = {}
         self._task: asyncio.Task | None = None
         self._fetch_task: asyncio.Task | None = None
         self.on_demand: list[str] = []      # installed workflows whose models are not on the VM yet
@@ -327,7 +329,20 @@ class Session:
                     fn(ev)
 
     def _cu_per_hour(self) -> float:
-        return self.settings.cu_rate_for(self.active_accelerator, high_mem=self.active_high_mem)
+        reported = self.reported_cu_rates.get((self.active_accelerator, self.active_high_mem))
+        return reported or self.settings.cu_rate_for(self.active_accelerator, high_mem=self.active_high_mem)
+
+    async def refresh_usage(self) -> None:
+        gpu = (self.active_accelerator, self.active_high_mem)
+        usage = await self.colab.ccu_info()
+        if usage is None:
+            return
+        balance, rate = usage
+        if balance is not None:
+            self.ledger.balance = balance
+        # the VM may have changed during the await, and Colab reports 0 while nothing is billed yet
+        if rate and gpu[0] and gpu == (self.active_accelerator, self.active_high_mem):
+            self.reported_cu_rates[gpu] = rate
 
     # ── public API ────────────────────────────────────────────────────────
     def status(self) -> dict:

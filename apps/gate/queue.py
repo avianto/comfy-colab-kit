@@ -123,7 +123,7 @@ def extract_prompt_text(prompt_dict: dict[str, Any]) -> str:
                         if k in pos_in:
                             txt = _resolve_linked_text(prompt_dict, pos_in[k])
                             if txt:
-                                return txt[:1000]
+                                return txt
 
     # 2. Fallback: scan CLIPTextEncode / PrimitiveString / text inputs, skipping obvious negatives
     candidates: list[str] = []
@@ -142,7 +142,7 @@ def extract_prompt_text(prompt_dict: dict[str, Any]) -> str:
                         continue
                     candidates.append(s)
     if candidates:
-        return candidates[0][:1000]
+        return candidates[0]
     return ""
 
 
